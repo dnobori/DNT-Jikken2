@@ -1,0 +1,1427 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DnHyperVRestoreTool v1.06 マニュアル</title>
+<style>
+body{font-family:"Segoe UI","Yu Gothic UI","Meiryo","Hiragino Sans","Noto Sans CJK JP",sans-serif;line-height:1.7;color:#222;max-width:1000px;margin:0 auto;padding:24px 32px;background:#fff}
+h1{font-size:1.9em;border-bottom:3px solid #2b6cb0;padding-bottom:.3em}
+h2{font-size:1.45em;border-bottom:1px solid #cbd5e0;padding-bottom:.2em;margin-top:2.2em}
+h3{font-size:1.15em;margin-top:1.6em}
+code{font-family:Consolas,"Cascadia Mono","Courier New",monospace;background:#f1f3f5;padding:1px 4px;border-radius:3px;font-size:.92em}
+pre{background:#1e293b;color:#e2e8f0;padding:12px 16px;border-radius:6px;overflow-x:auto;line-height:1.45}
+pre code{background:none;color:inherit;padding:0}
+table{border-collapse:collapse;margin:1em 0;width:100%}
+th,td{border:1px solid #cbd5e0;padding:6px 10px;vertical-align:top;text-align:left}
+th{background:#edf2f7}
+tr:nth-child(even) td{background:#f8fafc}
+blockquote{border-left:4px solid #f6ad55;background:#fffaf0;margin:1em 0;padding:.5em 1em;color:#444}
+a{color:#2b6cb0;text-decoration:none} a:hover{text-decoration:underline}
+</style>
+</head>
+<body>
+<h1 id="dnhypervrestoretool-v106">DnHyperVRestoreTool v1.06 マニュアル</h1>
+<p>Hyper-V の仮想マシン (VM) のバックアップデータ (Export-VM のエクスポート結果、または Windows Server バックアップ (wbadmin) の結果) を探し出して解析し、仮想ディスクを復元先へ取り出すとともに、Hyper-V ホスト上で VM を元どおりに作り直すための PowerShell コマンド列 (RestoreCommand テキスト) を生成するツールです。</p>
+<ul>
+<li>バージョン: 1.06</li>
+<li>リリース日時: 2026/12/13 (JST) ※正確な時刻は <code>HISTORY.txt</code> と起動時の表示を参照</li>
+<li>対応環境: Windows (.NET Framework 4.5 以降) / Linux 等 (最新の .NET)</li>
+</ul>
+<blockquote>
+<p><strong>v1.06 の主な変更点</strong> (詳細は <code>HISTORY.txt</code>)</p>
+<ul>
+<li><strong>不具合の修正</strong>: Windows Server 2012 R2 などのホストで <strong>稼働中の VM</strong> を wbadmin (Windows Server バックアップ) でバックアップした
+  データで、現在の状態の差分ディスクについて「仮想ディスクが復元元に見つかりません」と表示され、復元できなかった問題を修正しました
+  (<a href="#autorecovery">7.4</a>。v1.00〜v1.05 の不具合)。<ul>
+<li>原因: 稼働中の VM のバックアップでは、Hyper-V がバックアップ用のスナップショット (シャドウコピー) の中で VM の自動回復
+  (AutoRecovery) を行い、現在の状態の差分ディスクを別の名前 (例: <code>&lt;親のディスク名&gt;-AutoRecovery.avhdx</code>) で保存します。
+  VM 構成は元の名前を参照したままで、元の名前との対応はバックアップの <code>*_Components.xml</code> (Hyper-V VSS ライターのメタデータの
+  <code>renamed_files</code>) に記録されています。Windows Server バックアップの復元機能はこの記録を読んで元の名前に戻しますが、
+  v1.05 以前の本ツールはこの記録を読まず、元の名前のファイルを探していたため、見つかりませんでした。</li>
+<li>v1.06 では <code>*_Components.xml</code> を読み、元の名前からバックアップ内の名前を引いて読み取ります。復元先のファイルは元の名前で作ります。
+  改名の記録が無いバックアップ (停止中の VM の wbadmin のバックアップ、Export-VM の結果) の扱いは v1.05 と同じです。</li>
+</ul>
+</li>
+<li><strong>ログの保存先の変更</strong>: ログファイルは、本ツールの実行可能ファイルがあるディレクトリの <code>DnHyperVRestoreTool-Logs</code> に保存します。
+  作成できない・書き込めない場合は実行開始時のカレントディレクトリ、そこにも書き込めない場合はホームディレクトリの
+  <code>DnHyperVRestoreTool-Logs</code> に保存し、どこに保存したかとその理由を画面に表示します (<a href="#log">16 章</a>)。</li>
+<li><strong>同じ VM 名のバックアップの選定</strong>: 指定したディレクトリ群 (<code>src_dir</code> 全体) に同じ VM 名のバックアップが複数ある場合は、
+  バックアップ実行日時が最も新しく、復元できるものを 1 個だけ復元の対象にします。最新のものが復元できず、より古いものを選んだ
+  場合は【重要】の警告を表示します (復元準備は行います) (<a href="#selection">5.4</a>)。</li>
+<li><strong>事前検査で検出した問題の報告</strong>: 走査・解析 (事前検査) の途中で検出した入出力エラー (ディレクトリを列挙できない、ファイルを
+  読めない等) と論理エラー (あるべきファイル・項目が無い等) を、致命的かどうかにかかわらず、事前検査の終了後と全体の終了時に
+  まとめて警告として表示し、ログにも記録します (<a href="#scan-issues">8 章</a>)。</li>
+<li>v1.05 以前の変更点は <code>HISTORY.txt</code> を参照してください。</li>
+</ul>
+</blockquote>
+<p><a id="toc"></a></p>
+<h2 id="_1">目次</h2>
+<ol>
+<li><a href="#overview">概要</a></li>
+<li><a href="#features">特長</a></li>
+<li><a href="#requirements">動作環境</a></li>
+<li><a href="#build">ビルド方法</a></li>
+<li><a href="#usage">使い方 (コマンドライン)</a></li>
+<li><a href="#examples">実行例</a></li>
+<li><a href="#formats">対応するバックアップの形式</a></li>
+<li><a href="#flow">処理の流れ</a></li>
+<li><a href="#outputs">出力されるもの</a></li>
+<li><a href="#restorecommand">RestoreCommand テキストの構成</a></li>
+<li><a href="#procedure">Hyper-V ホストでの復元手順</a></li>
+<li><a href="#snapshots">チェックポイント (スナップショット) の再現</a></li>
+<li><a href="#versions">復元先 OS と構成バージョン</a></li>
+<li><a href="#limitations">再現できない事項・制限事項</a></li>
+<li><a href="#safety">安全性に関する設計</a></li>
+<li><a href="#log">ログファイル</a></li>
+<li><a href="#exitcodes">終了コード</a></li>
+<li><a href="#verification">動作検証の内容</a></li>
+<li><a href="#faq">よくある質問・トラブルシューティング</a></li>
+<li><a href="#source">ソースコードの構成</a></li>
+<li><a href="#package">配布物の構成</a></li>
+</ol>
+<p><a id="overview"></a></p>
+<h2 id="1">1. 概要</h2>
+<p>DnHyperVRestoreTool は、次の 2 段階で Hyper-V VM の復元を支援します。</p>
+<ol>
+<li><strong>本ツールの実行 (Windows でも Linux でも可)</strong>
+   - 指定したディレクトリ以下を再帰的に探索し、Hyper-V VM のバックアップデータを検出・解析して結果を表示します。
+   - 復元先 (<code>dst_dir</code>) を指定した場合は、VM ごとに仮想ディスク (VHDX 等) を復元先へ取り出し、
+     <code>RestoreCommand_(VM名).txt</code> を生成します。</li>
+<li><strong>Hyper-V ホストでの作業 (人が実施)</strong>
+   - 復元先ディレクトリを Hyper-V ホストに置き、<code>RestoreCommand_(VM名).txt</code> に書かれたコマンドを上から順に実行すると、
+     元の VM と同じ構成 (世代、メモリ、CPU、ネットワークアダプター、MAC アドレス、VLAN、ディスクの接続位置、起動順序、
+     統合サービス、自動起動/停止、BIOS の UUID やシリアル番号、必要ならチェックポイントの木構造まで) の VM が作り直されます。</li>
+</ol>
+<p>本ツール自身は Hyper-V を一切操作しません (Hyper-V の API や Import-VM も使いません)。仮想ディスクや NTFS の解析はすべて
+ツール内部で、通常のファイル読み取りだけで行います (外部コマンドやマウントは使いません)。</p>
+<p><a id="features"></a></p>
+<h2 id="2">2. 特長</h2>
+<ul>
+<li><strong>Export-VM の全バリエーションに対応</strong>: オプション無し、<code>-CaptureLiveState CaptureSavedState</code> / <code>CaptureDataConsistentState</code> / <code>CaptureCrashConsistentState</code>。</li>
+<li><strong>wbadmin (Windows Server バックアップ) の Hyper-V VM バックアップに対応</strong>: <code>WindowsImageBackup</code> 内の外側 VHDX → (GPT / MBR / パーティション無し) → NTFS ボリューム → その中の VM 構成ファイルと仮想ディスク、という「仮想ディスクの中の仮想ディスク」をツール内部で直接読み取ります。</li>
+<li><strong>仮想ディスク形式</strong>: VHD / VHDX / AVHD / AVHDX (固定・可変・差分)。512 バイトと 4096 バイトの論理セクタ。未適用ログ (VHDX ログ) の再生。</li>
+<li><strong>構成ファイル形式</strong>: 旧形式 XML (構成バージョン 5.0 以前) と VMCX (6.2 以降)、VMGS (第 2 世代の UEFI 変数)。</li>
+<li><strong>差分チェーンの統合</strong>: 差分ディスクのチェーン (avhdx → ... → vhdx) を、一時ファイルを作らずにストリーミングで 1 個の新しい可変 VHDX に統合します。</li>
+<li><strong>チェックポイントの木構造の再現</strong> (オプション): 分岐を含むチェックポイントの木と「現在の状態」を、New-VM + Checkpoint-VM の再作成方式で再現します。</li>
+<li><strong>復元先 OS に合わせたコマンド生成</strong>: Windows Server 2012 / 2012 R2 / 2016 / 2019 / 2022 / 2025 のそれぞれで使えるコマンドレット・パラメーターだけを使います。構成バージョンは復元先でサポートされる最も近い版を選びます。</li>
+<li><strong>逐次表示と詳細ログ</strong>: 検出・解析結果をその都度表示し、約 3 秒ごとに進捗 (MB、%、経過時間、残り時間の見積り) を画面に表示します。経過はログファイルに記録されます (仮想ディスクごとの進捗は、開始・完了と実際の所要時間だけを記録します)。</li>
+<li><strong>稼働中にバックアップした VM に対応 (v1.06)</strong>: wbadmin のオンラインバックアップで、Hyper-V が自動回復 (AutoRecovery) により改名して保存した差分ディスクを、<code>*_Components.xml</code> の記録で元の名前に対応づけて復元します。</li>
+<li><strong>複数世代からの最新の選定 (v1.06)</strong>: 同じ VM 名のバックアップが複数あれば、バックアップ実行日時が最も新しく、復元できるものを 1 個だけ復元します。日時はバックアップの中の情報から求め、複数の根拠で確かめます。</li>
+<li><strong>事前検査の問題の報告 (v1.06)</strong>: 走査・解析中の入出力エラー・論理エラーを、致命的でないものも含めてすべて、まとめて表示します。</li>
+<li><strong>日本語 / 英語</strong>: 起動時のユーザー言語が日本語ならメッセージとログは日本語、それ以外は英語です。</li>
+</ul>
+<p><a id="requirements"></a></p>
+<h2 id="3">3. 動作環境</h2>
+<table>
+<thead>
+<tr>
+<th>用途</th>
+<th>必要なもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Windows で実行</td>
+<td>.NET Framework 4.5 以降 (Windows Server 2012 以降 / Windows 8 以降は標準で搭載)</td>
+</tr>
+<tr>
+<td>Linux 等で実行</td>
+<td>最新の .NET ランタイム (開発時は .NET 11 で確認。<code>RollForward=Major</code> のため新しい版でも動作)</td>
+</tr>
+<tr>
+<td>ビルド (Windows)</td>
+<td>Microsoft Visual Studio 2026 (または .NET SDK)</td>
+</tr>
+<tr>
+<td>ビルド (Linux)</td>
+<td>.NET SDK (最新版)</td>
+</tr>
+<tr>
+<td>復元作業</td>
+<td>Hyper-V が有効な Windows Server / Windows (PowerShell の Hyper-V モジュール)</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>CPU: AnyCPU (32 ビット / 64 ビットのどちらでも動作。巨大なファイルを扱うため 64 ビット OS を推奨)。</li>
+<li>追加ライブラリ (NuGet パッケージ等) は使用していません。</li>
+<li>復元先には、取り出す仮想ディスクの容量分の空きが必要です (解析時に見積りを表示します)。</li>
+</ul>
+<p><a id="build"></a></p>
+<h2 id="4">4. ビルド方法</h2>
+<p>ソースコードの実体は <code>src/DnHyperVRestoreTool/</code> の 1 組だけで、2 つのプロジェクトが同じ .cs ファイルを参照します。</p>
+<table>
+<thead>
+<tr>
+<th>種類</th>
+<th>ソリューション</th>
+<th>出力</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>(a) Windows 用 .NET Framework 4.5</td>
+<td><code>src/DnHyperVRestoreTool_NetFx45/DnHyperVRestoreTool_NetFx45.sln</code></td>
+<td><code>bin/Release/net45/DnHyperVRestoreTool.exe</code></td>
+</tr>
+<tr>
+<td>(b) Linux 等用 最新 .NET</td>
+<td><code>src/DnHyperVRestoreTool_Net/DnHyperVRestoreTool_Net.sln</code></td>
+<td><code>bin/Release/net11.0/DnHyperVRestoreTool.dll</code> (および実行ファイル)</td>
+</tr>
+</tbody>
+</table>
+<h3 id="visual-studio-2026">Visual Studio 2026 の場合</h3>
+<ol>
+<li>目的に応じて上記の <code>.sln</code> を開きます。</li>
+<li>構成を <code>Release</code>、プラットフォームを <code>Any CPU</code> にして「ソリューションのビルド」を実行します。</li>
+</ol>
+<blockquote>
+<p>.NET Framework 4.5 の参照アセンブリ (Targeting Pack) が開発環境に無い場合は、ビルド時に .NET SDK が
+<code>Microsoft.NETFramework.ReferenceAssemblies</code> を NuGet から自動で取得します (このため初回のビルド時にはインターネット接続が必要です。
+ビルド時だけ使う参照用のもので、実行時の追加ライブラリではありません)。</p>
+</blockquote>
+<h3 id="net-sdk">コマンドライン (.NET SDK) の場合</h3>
+<pre><code class="language-bash">cd src/DnHyperVRestoreTool_Net
+dotnet build -c Release
+</code></pre>
+<p>Windows 用 (.NET Framework 4.5 版) も同様に <code>src/DnHyperVRestoreTool_NetFx45</code> で <code>dotnet build -c Release</code> できます。</p>
+<p>C# の言語バージョンは両プロジェクトとも 7.3 に固定しています。</p>
+<p><a id="usage"></a></p>
+<h2 id="5">5. 使い方 (コマンドライン)</h2>
+<pre><code>DnHyperVRestoreTool &lt;src_dir&gt;[,src_dir2][,src_dir3...] [dst_dir] [--target_os:TARGET_OS] [--restore_snapshot:RESTORE_SNAPSHOT]
+                    [--nwreplace:REPLACE_RULE] [--include:VM_NAME_LIST] [--exclude:VM_NAME_LIST]
+</code></pre>
+<p>Linux では <code>dotnet DnHyperVRestoreTool.dll ...</code> (または生成された実行ファイル <code>./DnHyperVRestoreTool ...</code>) として起動します。</p>
+<table>
+<thead>
+<tr>
+<th>引数</th>
+<th>説明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>src_dir</code></td>
+<td>バックアップデータを探すディレクトリ。<code>,</code> または <code>;</code> で区切って複数指定できます。各ディレクトリ以下を再帰的に探索します。</td>
+</tr>
+<tr>
+<td><code>dst_dir</code></td>
+<td>復元先ディレクトリ。<strong>省略すると検出・解析結果の表示のみ</strong>を行い、何も書き込みません (ログファイルだけは作成します)。</td>
+</tr>
+<tr>
+<td><code>--target_os:TARGET_OS</code></td>
+<td>復元作業を行う Hyper-V ホストの OS。<code>WIN2012</code> / <code>WIN2012R2</code> / <code>WIN2016</code> / <code>WIN2019</code> / <code>WIN2022</code> / <code>WIN2025</code> (大文字小文字は区別しません)。</td>
+</tr>
+<tr>
+<td><code>--restore_snapshot:RESTORE_SNAPSHOT</code></td>
+<td>チェックポイント (スナップショット) の木も再現するかどうか。1 以上の整数、<code>t</code> / <code>y</code> / <code>e</code> で始まる文字列 (true, yes, enable 等)、または <code>on</code> のとき「する」。それ以外または省略時は「しない」(現在の状態のみ)。</td>
+</tr>
+<tr>
+<td><code>--nwreplace:REPLACE_RULE</code></td>
+<td>(v1.02) 仮想スイッチ名の置換規則。<code>旧スイッチ名=新スイッチ名</code> を <code>,</code> <code>;</code> または空白で区切って並べます (例: <code>VSW1=NEKO1,VSW2=NEKO2</code>)。旧スイッチ名にはワイルドカード <code>*</code> <code>?</code> を使えます。詳細は <a href="#nwreplace">5.1</a>。</td>
+</tr>
+<tr>
+<td><code>--include:VM_NAME_LIST</code></td>
+<td>(v1.02) 復元の対象にする VM 名の一覧 (<code>,</code> <code>;</code> または空白区切り、ワイルドカード <code>*</code> <code>?</code> 可)。一致する VM だけを対象にします。省略時はすべての VM が対象です (<code>*</code> と同じ)。詳細は <a href="#include-exclude">5.2</a>。</td>
+</tr>
+<tr>
+<td><code>--exclude:VM_NAME_LIST</code></td>
+<td>(v1.02) 復元の対象から除外する VM 名の一覧 (書式は <code>--include</code> と同じ)。<code>--include</code> に一致していても、<code>--exclude</code> に一致する VM は除外します。</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><code>--target_os</code> を省略した場合:<ul>
+<li>Windows 上では、実行中の Windows のバージョン (RtlGetVersion で取得) から判断し、どの OS を想定したかを表示します。
+  この場合、復元先ディレクトリの絶対パスがそのまま使えるものとして、コマンド中の (3) のドライブの切り替えと <code>cd</code> に実際のパスを記載します。</li>
+<li>Windows 以外の OS では指定が必須です (省略するとエラー)。</li>
+</ul>
+</li>
+<li>オプションの区切りは <code>:</code> の代わりに <code>=</code> も使えます (例: <code>--target_os=WIN2022</code>、<code>--nwreplace=VSW1=NEKO1</code>)。</li>
+<li>パスに空白を含む場合は <code>"</code> で囲んでください。</li>
+</ul>
+<p><a id="nwreplace"></a></p>
+<h3 id="51-nwreplace">5.1 仮想スイッチ名の置換 (<code>--nwreplace</code>)</h3>
+<p>元の VM のネットワークアダプターが接続していた仮想スイッチの名前を、復元先では別の名前として扱います。
+RestoreCommand テキストの (5) の <code>Connect-VMNetworkAdapter ... -SwitchName</code> に、置き換えた後の名前を書きます。
+規則に一致しないスイッチ名は、元の名前のままです。</p>
+<ul>
+<li>書式: <code>旧スイッチ名=新スイッチ名</code> を <code>,</code>、<code>;</code> または空白で区切って並べます。次の 3 つは同じ意味です。<ul>
+<li><code>--nwreplace:VSW1=NEKO1,VSW2=NEKO2</code></li>
+<li><code>--nwreplace:"VSW1=NEKO1;VSW2=NEKO2"</code> (PowerShell や bash では <code>;</code> が文の区切りになるため、値を <code>"</code> で囲みます)</li>
+<li><code>--nwreplace:"VSW1=NEKO1 VSW2=NEKO2"</code> (空白で区切る場合は、値全体を <code>"</code> で囲みます。PowerShell では <code>'</code> でもかまいません)</li>
+</ul>
+</li>
+<li>上の例では、旧 <code>VSW1</code> → 新 <code>NEKO1</code>、旧 <code>VSW2</code> → 新 <code>NEKO2</code> と読み替えます。<code>=</code> の前後の空白は無視します。</li>
+<li>旧スイッチ名には、ワイルドカード (正規表現ではありません) を使えます。<code>*</code> は 0 文字以上の任意の文字列、<code>?</code> は任意の 1 文字です。
+  名前全体が一致するかを調べます (部分一致ではありません)。大文字と小文字は区別しません。</li>
+<li>規則は書いた順に調べ、最初に一致した規則を使います。例えば <code>--nwreplace:"Test*=LAN1,*=LAN2"</code> は、<code>Test</code> で始まるスイッチを <code>LAN1</code> に、
+  それ以外のすべてのスイッチを <code>LAN2</code> に読み替えます。</li>
+<li>新スイッチ名は書いたとおりの名前になります (ワイルドカードは使えません)。</li>
+<li>名前に空白・<code>,</code>・<code>;</code>・<code>=</code> を含む場合は、その名前を <code>'...'</code> または <code>"..."</code> で囲みます (<a href="#quoting">5.3</a>)。
+  例: <code>--nwreplace:"'Test Switch*'='New Switch' VSW2=NEKO2"</code>。囲みの中で同じ引用符を 2 つ重ねると、その引用符の文字そのものを表します。</li>
+<li><code>--nwreplace</code> は複数回指定でき、規則が順に追加されます。</li>
+<li><strong>書式の誤りは起動時の致命的エラーです</strong>: <code>=</code> が無い、<code>=</code> が 2 個以上、旧スイッチ名または新スイッチ名が空、新スイッチ名にワイルドカードがある、
+  引用符が閉じていない、値が空、同じ旧スイッチ名に異なる新スイッチ名を指定した、のいずれかの場合は、どの項目がなぜ誤りかと
+  指定された値、書式の説明を表示して、何もせずに終了します (終了コード 1。ログファイルだけは作成します)。</li>
+</ul>
+<p>表示の例 (書式の誤り):</p>
+<pre><code>[エラー] 致命的エラー: --nwreplace の REPLACE_RULE の書式を解釈できません: 'VSW1' に「=」がありません。
+  指定された値: [VSW1]
+  書式: 「旧スイッチ名=新スイッチ名」を「,」「;」または空白で区切って並べます (例: VSW1=NEKO1,VSW2=NEKO2)。…
+処理を中断します。
+</code></pre>
+<ul>
+<li>表示と記録:<ul>
+<li>起動時に、解釈した規則の一覧を表示します。</li>
+<li>解析結果のネットワークアダプターの行に、<code>スイッチ: VSW1 → NEKO1 (--nwreplace の規則 1)</code> のように置き換え後の名前を表示します
+  (<code>dst_dir</code> を省略した解析だけの実行で、置き換えの結果を事前に確認できます)。</li>
+<li>検出結果の一覧の後に、規則ごとに「どのスイッチを、何個の VM で置き換えるか」を表示します。
+  復元の対象のどの VM のスイッチにも一致しない規則は、警告として表示します (書き間違いの発見のため。処理は続けます)。</li>
+<li>RestoreCommand テキストの「1. 概要」に置き換えの内容を、(5) のコメントに元の名前と使った規則を記載します。</li>
+</ul>
+</li>
+</ul>
+<p>RestoreCommand テキストの (5) の例:</p>
+<pre><code># 接続先の仮想スイッチ: NEKO1, NEKO2
+# ※ --nwreplace の指定により、元の仮想スイッチ名を置き換えています: 'VSW1' → 'NEKO1', 'VSW2' → 'NEKO2'
+...
+# ※ 元の接続先 'VSW1' を、--nwreplace の規則 1 ('VSW1' → 'NEKO1') により 'NEKO1' に置き換えています。
+Connect-VMNetworkAdapter -VMNetworkAdapter $nic1 -SwitchName 'NEKO1'
+</code></pre>
+<ul>
+<li>置き換えるのは接続先の仮想スイッチの名前だけです (MAC アドレス、VLAN などの設定は元のとおりです)。
+  チェックポイントを再現する場合 ((14)) は、ネットワークアダプターを接続した後にチェックポイントを作成するため、
+  各チェックポイントにも置き換えた後のスイッチ名が記録されます。</li>
+</ul>
+<p><a id="include-exclude"></a></p>
+<h3 id="52-vm-include-exclude">5.2 復元する VM の絞り込み (<code>--include</code> / <code>--exclude</code>)</h3>
+<p>検出した VM バックアップのうち、復元の対象にするものを VM 名で絞り込みます。</p>
+<ul>
+<li>照合するのは、<strong>バックアップデータ上の VM 名</strong> (構成ファイルに記録された名前。解析結果の「VM 名」) です。
+  ディレクトリ名や、復元先で <code>(2)</code> などを付けた名前ではありません。</li>
+<li>書式: VM 名を <code>,</code>、<code>;</code> または空白で区切って並べます。ワイルドカード <code>*</code> (0 文字以上の任意の文字列) と <code>?</code> (任意の 1 文字) を使えます
+  (正規表現ではありません)。名前全体が一致するかを調べ、大文字と小文字は区別しません。</li>
+<li><code>--include</code> を省略した場合は、すべての VM が対象です (<code>*</code> を指定したのと同じ)。指定した場合は、どれかに一致する VM だけが対象です。</li>
+<li><code>--exclude</code> のどれかに一致する VM は、<code>--include</code> に一致していても対象から除外します。</li>
+<li>どちらも複数回指定でき、名前が追加されます。</li>
+<li>同じ VM 名のバックアップが複数ある場合 (同じ VM の別の時点のバックアップなど)、一致すればそのすべてが候補 (または除外) になり、候補の中から 1 個を選びます (v1.06。<a href="#selection">5.4</a>)。
+  その中の特定のバックアップだけを復元したい場合は、そのバックアップのディレクトリを <code>src_dir</code> に指定してください。</li>
+<li><strong>VM 名に空白がある場合</strong>: 空白は区切りになるため、その名前を <code>'...'</code> で囲むか、空白の位置に <code>?</code> を使います (<a href="#quoting">5.3</a>)。<ul>
+<li><code>--include:"'My VM 1','My VM 2'"</code> (<code>My VM 1</code> と <code>My VM 2</code>)</li>
+<li><code>--include:My?VM?*</code> (<code>My VM</code> で始まる VM)</li>
+</ul>
+</li>
+<li>表示:<ul>
+<li>対象外の VM は、検出時に VM 名・場所・理由 (<code>--include のどの指定にも一致しません</code> / <code>--exclude の '...' に一致します</code>) だけを表示し、
+  詳細な解析結果は省略します。</li>
+<li>「検出結果の一覧」には対象の VM だけを表示し、その後に対象外の VM の一覧 (理由と場所) を表示します。
+  必要容量の見積り、復元準備、最終サマリは、対象の VM だけが対象です。</li>
+<li>どの VM にも一致しない指定は、警告として表示します (書き間違いの発見のため)。</li>
+<li>対象の VM が 1 個も無い場合は、その旨を表示して終了します (終了コード 3)。</li>
+</ul>
+</li>
+<li>値が空、空の名前 (<code>''</code>)、引用符が閉じていない、のいずれかの場合は、起動時の致命的エラーとして詳細を表示して中断します (終了コード 1)。</li>
+</ul>
+<p><a id="quoting"></a></p>
+<h3 id="53">5.3 名前に空白や区切り文字を含む場合の書き方</h3>
+<p><code>--nwreplace</code> / <code>--include</code> / <code>--exclude</code> の値の中では、<code>'...'</code> または <code>"..."</code> で囲んだ部分を名前の一部として扱います
+(中の空白・<code>,</code>・<code>;</code>・<code>=</code> は区切りになりません)。ただし、シェル (コマンドプロンプト・PowerShell・bash) が先に引用符を
+取り除くことがあるため、次の書き方をお勧めします。</p>
+<ul>
+<li><strong>値全体を <code>"</code> で囲み、空白などを含む名前を <code>'</code> で囲む</strong>: コマンドプロンプト (cmd.exe)、PowerShell、bash のどれでも同じ結果になります。<ul>
+<li><code>--include:"'My VM 1',VM2"</code></li>
+<li><code>--nwreplace:"'Test Switch'='New Switch',VSW2=NEKO2"</code></li>
+</ul>
+</li>
+<li>値全体を <code>"</code> だけで囲んだ場合 (例: <code>--include:"My VM 1"</code>)、<code>"</code> はシェルなどが取り除くため、本ツールには <code>My VM 1</code> が届き、
+  空白で区切られた 3 つの名前 (<code>My</code>、<code>VM</code>、<code>1</code>) として扱われます。この場合は一致する VM が無いという警告が表示されます。</li>
+<li>コマンドプロンプトでは <code>'</code> は引用符として扱われず、<code>--nwreplace:'VSW1=NEKO1 VSW2=NEKO2'</code> は空白で 2 つの引数に分かれて届きますが、
+  本ツールが引用符の閉じるところまでつなげて 1 つの値として解釈します。</li>
+<li>PowerShell では、<code>--nwreplace:'a b'='c d'</code> のように値の途中を <code>'</code> で囲むと、PowerShell がその引用符を取り除いてしまいます。
+  値全体を <code>"</code> で囲んでください (<code>--nwreplace:"'a b'='c d'"</code>)。また <code>;</code> を含む値は必ず引用符で囲んでください。</li>
+<li>名前に <code>'</code> を含む場合は、<code>'...'</code> の中で <code>''</code> と 2 つ重ねるか (例: <code>"'Bob''s VM'"</code>)、その位置に <code>?</code> を使います (例: <code>Bob?s*</code>)。</li>
+<li>どのように解釈されたかは、起動時の表示 (「仮想スイッチ名の置換規則」「復元の対象に含める VM」「復元の対象から除外する VM」) で確認できます。</li>
+</ul>
+<p><a id="selection"></a></p>
+<h3 id="54-vm-v106">5.4 同じ VM 名のバックアップが複数ある場合の選定 (v1.06)</h3>
+<p>同じ VM を何世代もバックアップしたディレクトリ群を指定すると、同じ VM 名のバックアップが複数見つかります。v1.06 からは、
+VM 名 (バックアップデータの中に記録された VM の名前。ディレクトリ名ではありません。大文字小文字は区別しません) ごとに
+<strong>1 個だけ</strong> を復元の対象にします。選定は <code>src_dir</code> に指定したすべてのディレクトリにまたがって行い、<code>dst_dir</code> を省略した
+解析だけの実行でも同じように行います。<code>--include</code> / <code>--exclude</code> を指定した場合は、先に VM 名で絞り込んでから選定します。</p>
+<ol>
+<li>
+<p>各バックアップの <strong>バックアップ実行日時</strong> を、バックアップの中の信頼できる時刻情報から求めます。</p>
+<table>
+<thead>
+<tr>
+<th>形式</th>
+<th>日時の根拠</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>wbadmin</td>
+<td>バックアップのディレクトリ名 <code>Backup YYYY-MM-DD HHMMSS</code> (wbadmin がバックアップの開始時に UTC で付ける名前。コピーしても変わりません)</td>
+</tr>
+<tr>
+<td>Export-VM</td>
+<td>エクスポートされた VM 構成ファイル (<code>Virtual Machines\&lt;VM ID&gt;.vmcx</code> / <code>.xml</code>) の最終更新日時 (Export-VM の実行時に書き込まれます)</td>
+</tr>
+</tbody>
+</table>
+</li>
+<li>
+<p>求めた日時を、次の方法で確かめます。新しく見えるだけの古いバックアップを、誤って最新としないことを優先しています。</p>
+<ul>
+<li>バックアップの中の記録 (VM の最後の起動・停止・状態変化の日時、チェックポイントの作成日時) のうち最も新しいものが、
+  バックアップ実行日時より 1 時間を超えて新しい場合は、矛盾として注意を表示し、順位付けにはその記録の日時を使います
+  (バックアップは少なくともその時刻より後に取得されたことが確かなため)。</li>
+<li>wbadmin のバックアップのディレクトリ内のファイル (<code>BackupSpecs.xml</code> 等。バックアップ中に書かれます) の更新日時が、
+  ディレクトリ名の日時より 10 分を超えて古い場合は、ディレクトリ名が変更された可能性があるとして注意を表示し、
+  順位付けには古い方の日時を使います。</li>
+<li>未来の日時 (実行している PC の時計で 1 日より先) は使いません。</li>
+<li>日時を特定できない場合は、バックアップの中の記録のうち最も新しい日時を下限として順位付けに使います。それも無い場合は
+  最も古いものとして扱います。</li>
+</ul>
+</li>
+<li>日時の新しい順に並べ、<strong>現在の状態を復元できる最初のもの</strong> を選びます。<ul>
+<li>最新のものが、必要なファイルの欠落・読み取りエラー・破損などで復元できない場合は、次に新しい復元可能なものを選び、
+  <strong>【重要】の警告</strong> を表示します (選定の表示の直後と、全体の終了時に再掲)。復元準備そのものは行います。</li>
+<li>どれも復元できない場合は、最新のものを対象として扱い (復元できないと表示します)、【重要】の警告を表示します。</li>
+</ul>
+</li>
+<li>選定の結果は「同じ VM 名のバックアップの選定」の見出しで、候補ごとに順位・形式・判定・場所・日時とその根拠・復元できない理由を
+   表示します。最新と次点の日時の差が 2 分未満の場合、日時が同じ場合 (同じバックアップの複製など)、日時の注意がある場合、
+   VM ID が異なる場合などは注記を表示します。</li>
+<li>選ばれなかったバックアップは「復元の対象外 (同じ VM 名のバックアップのうち、ほかのものを選定したため)」に一覧表示します。
+   古い時点のものを復元したい場合は、そのバックアップのディレクトリだけを <code>src_dir</code> に指定してください。</li>
+</ol>
+<p>表示の例 (最新のものの仮想ディスクが欠けている場合):</p>
+<pre><code>###### 同じ VM 名のバックアップの選定 (各 VM 名につき 1 個だけを復元の対象にします)
+###### =========================================
+同じ VM 名のバックアップが複数あるため、バックアップ実行日時が最も新しく、復元できるものを 1 個選びました (src_dir 全体で判定)。
+  日時の根拠: wbadmin はバックアップのディレクトリ名 (UTC)、Export-VM はエクスポートされた構成ファイルの最終更新日時。…
+
+VM 名「VM1」: 2 個 (新しい順)
+   1. [対象外: 復元できない] 2026/12/12 04:17:39 (UTC+09:00)
+        形式: Export-VM によるエクスポート / 判定: 復元不可 / チェックポイント 4
+        場所: E:\Backup\gen3\VM1\
+        日時: 2026/12/12 04:17:39 (UTC+09:00)  根拠: エクスポートされた VM 構成ファイル ….XML の最終更新日時 (Export-VM の実行時に書き込まれる)
+        復元できない理由: 親ディスクが復元元に見つかりません: VM1 D.vhdx (…)
+   2. [対象 (次点以下から選定)] 2026/12/12 02:20:50 (UTC+09:00)
+        形式: Export-VM によるエクスポート / 判定: 復元可能 / チェックポイント 4
+        場所: E:\Backup\gen2\VM1\
+        日時: 2026/12/12 02:20:50 (UTC+09:00)  根拠: エクスポートされた VM 構成ファイル ….XML の最終更新日時 (Export-VM の実行時に書き込まれる)
+[警告] 【重要】VM「VM1」: 最新のバックアップが復元できないため、次に新しい復元可能なバックアップ (…) を復元の対象にしました。復元されるのは最新ではない時点の状態です。…
+</code></pre>
+<blockquote>
+<p>Export-VM の結果を、更新日時を保たない方法 (例: Linux の <code>cp</code> を <code>-p</code> 無しで実行) でコピーすると、構成ファイルの更新日時は
+コピーした日時になり、実際より新しく見えます (バックアップの中の記録との矛盾としては検出できません)。複数世代を置く場合は、
+更新日時を保つ方法 (エクスプローラー、<code>robocopy</code> 等) でコピーしてください。選定の表示には日時の根拠を示しますので、
+意図どおりのものが選ばれたかを確認してください。wbadmin の結果はディレクトリ名の日時を使うため、コピーの方法の影響を受けません。</p>
+</blockquote>
+<p><a id="examples"></a></p>
+<h2 id="6">6. 実行例</h2>
+<h3 id="_2">解析だけを行う (何も書き込まない)</h3>
+<pre><code class="language-bat">DnHyperVRestoreTool.exe &quot;E:\Backup&quot;
+</code></pre>
+<pre><code class="language-bash">dotnet DnHyperVRestoreTool.dll /mnt/backup --target_os:WIN2022
+</code></pre>
+<p>検出した VM ごとに、検出場所、VM 名、世代、構成バージョン、メモリ、CPU、ネットワークアダプター、仮想ディスクの差分チェーン
+(各ファイルの形式・仮想サイズ・ファイルサイズ・セクタサイズ)、チェックポイントの木、起動順序、復元に必要な容量の見積り、
+復元できるかどうか、などを表示します。</p>
+<h3 id="_3">複数のディレクトリを解析して復元する</h3>
+<pre><code class="language-bat">DnHyperVRestoreTool.exe &quot;E:\Export1,F:\WSB&quot; &quot;G:\Restore&quot;
+</code></pre>
+<h3 id="windows-server-2019">チェックポイントの木も再現する (復元先は Windows Server 2019)</h3>
+<pre><code class="language-bash">dotnet DnHyperVRestoreTool.dll &quot;/mnt/backup1;/mnt/backup2&quot; /data/restore --target_os:WIN2019 --restore_snapshot:true
+</code></pre>
+<h3 id="vm-v102">一部の VM だけを、仮想スイッチ名を読み替えて復元する (v1.02)</h3>
+<p><code>WEB</code> で始まる VM と <code>DB01</code> を対象にし、名前が <code>-old</code> で終わる VM は除外し、仮想スイッチ <code>VSW1</code> を <code>NEKO1</code> に、<code>VSW2</code> を <code>NEKO2</code> に
+読み替えます。</p>
+<pre><code class="language-bat">DnHyperVRestoreTool.exe &quot;E:\Backup&quot; &quot;G:\Restore&quot; --include:WEB*,DB01 --exclude:*-old --nwreplace:VSW1=NEKO1,VSW2=NEKO2
+</code></pre>
+<p>PowerShell で、空白を含む VM 名とスイッチ名を指定する例 (<a href="#quoting">5.3</a>):</p>
+<pre><code class="language-powershell">.\DnHyperVRestoreTool.exe 'E:\Backup' 'G:\Restore' --include:&quot;'My VM 1','My VM 2'&quot; --nwreplace:&quot;'Old Switch*'='New Switch';VSW2=NEKO2&quot;
+</code></pre>
+<p><code>dst_dir</code> を省略して実行すると、対象になる VM と置き換え後のスイッチ名を、何も書き込まずに確認できます。</p>
+<h3 id="vm-v106">複数世代のバックアップから、各 VM の最新のものを復元する (v1.06)</h3>
+<pre><code class="language-bat">DnHyperVRestoreTool.exe &quot;\\fileserver\backup\HyperV&quot; &quot;D:\Restore&quot; --target_os:WIN2022
+</code></pre>
+<p><code>\\fileserver\backup\HyperV</code> の下に同じ VM の複数世代のバックアップがある場合、VM ごとに最新の復元可能なものを 1 個だけ復元します
+(<a href="#selection">5.4</a>)。まず <code>dst_dir</code> を省略して実行し、「同じ VM 名のバックアップの選定」の表示で、どれが選ばれるかを確認することを
+お勧めします。</p>
+<p><a id="formats"></a></p>
+<h2 id="7">7. 対応するバックアップの形式</h2>
+<h3 id="71-export-vm">7.1 Export-VM の結果</h3>
+<p><code>&lt;エクスポート先&gt;/&lt;VM名&gt;/</code> の下に <code>Virtual Machines/</code>、<code>Virtual Hard Disks/</code>、<code>Snapshots/</code> があるもの。</p>
+<ul>
+<li>旧形式 XML 構成 (Windows Server 2012 / 2012 R2) と VMCX 構成 (Windows Server 2016 以降) の両方。</li>
+<li><code>-CaptureLiveState</code> の各指定 (保存状態・データ整合・クラッシュ整合)。保存状態 (メモリ) は復元対象外です (<a href="#limitations">制限事項</a> 参照)。</li>
+<li>ディレクトリ名や VM 名に日本語・記号 (<code>♪</code> 等)・空白が含まれていても扱えます。</li>
+</ul>
+<h3 id="72-wbadmin-windows-server">7.2 wbadmin (Windows Server バックアップ) の結果</h3>
+<p><code>START BACKUP -hyperv:&lt;VM名&gt;</code> 等で作られた <code>WindowsImageBackup/&lt;コンピュータ名&gt;/Backup YYYY-MM-DD HHMMSS/</code>。</p>
+<ul>
+<li><code>BackupSpecs.xml</code> と Hyper-V VSS ライターの XML から対象 VM と元のファイル配置を読み取ります。</li>
+<li>外側の <code>&lt;ボリュームGUID&gt;.vhdx</code> (GPT / MBR / パーティション無し) の中の NTFS ボリュームを、ツール内部の読み取り専用 NTFS 実装で直接読みます。</li>
+<li>バックアップ時に Hyper-V が一時的に作るチェックポイント (回復チェックポイント) は、チェックポイントの木からは除外し、
+  VM 構成が参照していたディスク (現在の状態) をそのまま復元します。</li>
+<li>回復チェックポイントの名残として、現在の状態のディスク (回復チェックポイントの ID の名前の、通常は空の差分ディスク) と、
+  チェックポイントのディスクの間に、どのチェックポイントからも参照されない中間の差分ディスクが残っていることがあります。
+  チェックポイントも再現する場合は、これらを 1 個の差分ディスクに統合して復元します (v1.03。<a href="#snapshots">12.1</a> 参照)。
+  現在の状態のみを復元する場合は、従来どおりチェーン全体を 1 個の VHDX に統合します。</li>
+<li>バックアップ時点の差分ディスクに残る未適用の VHDX ログは、読み取り時に再生します。</li>
+</ul>
+<h3 id="73">7.3 仮想ディスク</h3>
+<table>
+<thead>
+<tr>
+<th>形式</th>
+<th>読み取り</th>
+<th>出力</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>VHDX (固定・可変・差分 / AVHDX)</td>
+<td>対応 (ログ再生、512/4096 バイトセクタ)</td>
+<td>統合時は新しい可変 VHDX、コピー時は同形式</td>
+</tr>
+<tr>
+<td>VHD (固定・可変・差分 / AVHD)</td>
+<td>対応</td>
+<td>統合時は新しい可変 <strong>VHDX</strong>、単独ファイルはそのままコピー</td>
+</tr>
+</tbody>
+</table>
+<p><a id="autorecovery"></a></p>
+<h3 id="74-vm-v106">7.4 稼働中にバックアップした VM (自動回復で改名されたファイル) (v1.06)</h3>
+<p>wbadmin で <strong>稼働中の VM</strong> をバックアップすると (ゲスト内の VSS と整合させるオンラインバックアップ。<code>BackupSpecs.xml</code> の
+VM の表示名は <code>Online\&lt;VM名&gt;</code>)、Hyper-V はバックアップ用のスナップショット (シャドウコピー) の中で VM の自動回復 (AutoRecovery) を
+行い、現在の状態の差分ディスク (<code>.avhdx</code>) を別の名前 (例: <code>&lt;親のディスク名&gt;-AutoRecovery.avhdx</code>) で保存します。VM 構成は元の名前を
+参照したままです。元の名前とバックアップ内の名前の対応は、バックアップのディレクトリの <code>*_Components.xml</code> (Hyper-V VSS ライターの
+<code>BACKUP_METADATA</code> の <code>renamed_files</code>) に記録されています (Windows Server バックアップの復元機能は、この記録で元の名前に戻します)。</p>
+<p>v1.06 からは、この記録を読んで、次のように扱います。</p>
+<ul>
+<li>解析結果の差分チェーンには、バックアップ内の名前を示し、その下に「※ 元の名前 … (Hyper-V がバックアップ時に自動回復 (AutoRecovery)
+  を行い、この名前で保存。Components.xml の renamed_files による)」と表示します。解析結果の最後には、オンラインバックアップである旨の
+  [注記] を表示します。</li>
+<li>仮想ディスクは、バックアップ内の名前のファイルから読み取ります (親子関係は、従来どおり識別子で確かめます)。</li>
+<li>現在の状態のみを復元する場合は、従来どおりチェーン全体を 1 個の VHDX (根のディスクの名前) に統合します。チェックポイントも
+  再現する場合は、復元先のファイルを元の名前で作ります。</li>
+<li>改名の記録が無いバックアップ (停止中の VM のバックアップ (<code>Offline\&lt;VM名&gt;</code>)、Export-VM の結果) の扱いは v1.05 と同じです。</li>
+<li><code>*_Components.xml</code> を読めない、記録に書かれたファイルがバックアップ内に無い等の場合は、事前検査の問題 (<a href="#scan-issues">8 章</a>) として報告します。</li>
+</ul>
+<p><a id="flow"></a></p>
+<h2 id="8">8. 処理の流れ</h2>
+<ol>
+<li><strong>走査</strong>: <code>src_dir</code> 以下を再帰的に調べ、Export-VM の <code>Virtual Machines</code> ディレクトリや <code>WindowsImageBackup</code> を見つけるたびに
+   「候補を発見」と表示し、その場で解析して結果 (v1.06 からはバックアップ実行日時を含む) を表示してから次へ進みます。
+   途中で検出した入出力エラー・論理エラーは記録します。</li>
+<li><strong>選定</strong> (v1.06): 同じ VM 名のバックアップが複数あれば、VM 名ごとに 1 個を選びます (<a href="#selection">5.4</a>)。</li>
+<li><strong>一覧</strong>: 復元の対象を VM 名順 (大文字小文字を区別しない) に並べ、復元可否と必要容量の合計を表示します。対象外のもの
+   (<code>--include</code> / <code>--exclude</code> によるもの、同じ VM 名のほかのものを選んだもの) も表示します。</li>
+<li><strong>事前検査の問題の報告</strong> (v1.06): 走査・解析中に検出した問題をまとめて表示します (<a href="#scan-issues">下記</a>)。</li>
+<li><strong>復元</strong> (<code>dst_dir</code> 指定時のみ): VM 名順に 1 個ずつ、
+   - 出力先ディレクトリ <code>dst_dir/&lt;VM名&gt;/</code> を決め (既に <code>.vhdx</code> <code>.vhd</code> <code>.avhdx</code> <code>.avhd</code> <code>.txt</code> があれば <code>&lt;VM名&gt;(2)</code>、<code>(3)</code> ... を使用)、
+   - 仮想ディスクを取り出し (統合またはコピー)、内容を検証し、
+   - <code>RestoreCommand_&lt;VM名&gt;.txt</code> を書き出します。
+   ある VM で致命的なエラーが起きても、その VM を「失敗」として記録し、残りの VM の処理を続けます。</li>
+<li><strong>結果の集計</strong>: VM ごとの成功 / 警告 / 失敗とエラー内容、復元された合計容量を表示します。続いて、事前検査で検出した問題と、
+   同じ VM 名のバックアップの選定に関する【重要】の警告を再掲し (v1.06)、最後にログファイルの場所を表示します。</li>
+</ol>
+<h3 id="_4">仮想ディスクの取り出し方</h3>
+<table>
+<thead>
+<tr>
+<th>状況</th>
+<th>処理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>差分の無い単独ファイル</td>
+<td>そのままコピー (未適用ログがあれば適用)</td>
+</tr>
+<tr>
+<td>差分チェーン (現在の状態のみを復元)</td>
+<td>チェーンを統合して新しい可変 VHDX を 1 個作成 (ファイル名は根の仮想ディスク名の拡張子を <code>.vhdx</code> にしたもの)</td>
+</tr>
+<tr>
+<td>チェックポイントも再現</td>
+<td>チェーンを構成する各ファイルをそのままコピーし、親ロケータ (親ファイルへの参照) を復元先に合わせて書き換え</td>
+</tr>
+<tr>
+<td>チェックポイントも再現 (現在の状態のディスクと、チェックポイントのディスクの間に、どのチェックポイントからも参照されない中間のディスクがある場合。v1.03)</td>
+<td>最も根に近い中間のディスクをコピーし (親ロケータを書き換え)、その上に残りの中間のディスクと葉 (現在の状態のディスク) の内容を統合して、1 個の差分ディスクにする。統合後の内容が元の葉と一致することを検証</td>
+</tr>
+</tbody>
+</table>
+<p><a id="scan-issues"></a></p>
+<h3 id="v106">事前検査で検出した問題の報告 (v1.06)</h3>
+<p>走査・解析 (事前検査) の途中で、本来あってはならない問題を検出した場合は、致命的かどうか、その VM が復元の対象かどうかに
+かかわらず、すべて記録し、<strong>事前検査の終了後</strong> と <strong>全体の終了時 (再掲)</strong> に「事前検査 (走査・解析) で検出した問題」の見出しで、
+まとめて警告として表示します (ログファイルにも記録します)。</p>
+<table>
+<thead>
+<tr>
+<th>種類</th>
+<th>例</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>IO エラー</td>
+<td>ディレクトリを列挙できない (アクセス権限、ネットワークファイルシステムの入出力エラー等)、ファイルを開けない・読めない</td>
+</tr>
+<tr>
+<td>論理エラー</td>
+<td>あるべき場所にファイルが無い (<code>BackupSpecs.xml</code>、構成ファイル、仮想ディスク、親ディスク、改名の記録に書かれたファイル等)、XML の必要な項目が無い・解析できない、NTFS の構造の異常</td>
+</tr>
+</tbody>
+</table>
+<p>各問題には、種類・内容 (同じ問題が繰り返された場合は回数)・影響・検出時に調べていた場所を表示します。</p>
+<pre><code>###### 事前検査 (走査・解析) で検出した問題 (2 件)
+###### =========================================
+[警告] 事前検査で、本来あってはならない問題を 2 件 (IO エラー 1 件、論理エラー 1 件) 検出しました。致命的でないものも含めて、すべて示します。
+    1. [論理エラー] 構成ファイルを読めない (または解析できない) 状態です: E:\Backup\VM2\Virtual Machines\….vmcx (…)
+         影響: この構成ファイルの VM は検出できません
+    2. [IO エラー] ディレクトリを列挙できません: E:\Backup\locked (Access to the path 'E:\Backup\locked' is denied.)
+         影響: このディレクトリの中は走査・参照できません (バックアップがあっても検出できません)
+</code></pre>
+<p>問題が無い場合は「事前検査で、入出力エラー・論理エラーは検出されませんでした。」と表示します。復元準備の途中で同様の問題を
+検出した場合は、全体の終了時に「復元準備の途中で検出した入出力・論理の問題」として表示します。事前検査の後に予期しないエラーで
+終了する場合も、事前検査の問題と【重要】の警告を再掲してから終了します。</p>
+<p><a id="outputs"></a></p>
+<h2 id="9">9. 出力されるもの</h2>
+<pre><code>dst_dir/
+  &lt;VM名&gt;/
+    &lt;仮想ディスク&gt;.vhdx ...            … 取り出した仮想ディスク
+    RestoreCommand_&lt;VM名&gt;.txt          … 復元作業の説明とコマンド列 (UTF-8 BOM 付き、改行 CRLF)
+  &lt;VM名&gt;(2)/                           … 出力先に同じ名前のディレクトリ (前回の復元の結果など) が既にある場合
+    ...
+DnHyperVRestoreTool-Log-YYYYMMDD-HHMMSS.MMM.log   … 本ツールの実行可能ファイルのディレクトリの DnHyperVRestoreTool-Logs に作成 (v1.06。16 章)
+</code></pre>
+<ul>
+<li>致命的なエラーで VM を復元できなかった場合、テキストは <code>RestoreCommand_&lt;VM名&gt;_ERROR.txt</code> という名前になり、
+  エラーの内容と (参考用の) コマンド列が書かれます。</li>
+<li>出力先ディレクトリ名に <code>(2)</code> 等が付いた場合、コマンド中の VM 名もその名前になります (元の名前はテキストに併記)。</li>
+</ul>
+<p><a id="restorecommand"></a></p>
+<h2 id="10-restorecommand">10. RestoreCommand テキストの構成</h2>
+<h3 id="1_1">1. 概要</h3>
+<ul>
+<li>使用したツールとバージョン、復元実施日時</li>
+<li>VM 名 (復元先 / 元の名前)、復元元と復元先、取り出したファイルの一覧 (処理内容と元ファイル)</li>
+<li>バックアップの形式、構成ファイル、世代、チェックポイント数、復元方式</li>
+<li>復元元の構成バージョンと、復元先の想定 OS・想定構成バージョン (選んだ理由)</li>
+<li>仮想スイッチ名の置換の内容 (<code>--nwreplace</code> を指定した場合のみ。v1.02)</li>
+<li><strong>バージョン互換注意事項</strong>: 復元先で忠実に再現できない事項の一覧</li>
+</ul>
+<h3 id="2_1">2. 復元準備結果サマリおよび経過のログ</h3>
+<ul>
+<li>結果 (成功 / 警告発生したが成功 / 致命的な失敗)、復元された合計容量</li>
+<li>その VM の処理中に記録されたログ (ログファイルと同じ形式の行)</li>
+</ul>
+<h3 id="3_1">3. 復元作業のコマンド列</h3>
+<table>
+<thead>
+<tr>
+<th>節</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>(1)</td>
+<td><code>cmd</code> (コマンドプロンプト) を起動</td>
+</tr>
+<tr>
+<td>(2)</td>
+<td><code>powershell</code> を起動 (v1.05 で (3) と順序を入れ換えました)</td>
+</tr>
+<tr>
+<td>(3)</td>
+<td>復元先ディレクトリへ移動。ドライブを切り替える行 (例: <code>E:</code>) と <code>cd "&lt;復元先ディレクトリ&gt;"</code> の 2 行です (v1.05。<code>cd /d</code> は使いません。UNC パスの場合はドライブの行はありません。パスに PowerShell で特別な意味を持つ文字 (<code>$</code>、<code>[</code>、<code>]</code>、バッククォート、全角の二重引用符など) を含む場合は <code>cd -LiteralPath '...'</code> の形になります)。最終的な配置場所が分からない場合は「ここにドライブ名を指定」「ここにフルパスを指定」という案内</td>
+</tr>
+<tr>
+<td>(4)</td>
+<td>VM の作成 (<code>New-VM ... -NoVHD</code>、<code>-Generation</code>・<code>-Version</code> は対応 OS のみ)、既定の NIC / DVD の削除、メモリ (静的/動的、優先度)、プロセッサ (数・予約・上限・重み・互換性・入れ子の仮想化等)、メモ</td>
+</tr>
+<tr>
+<td>(5)</td>
+<td>ネットワークアダプター (名前、レガシー、元の MAC アドレス、仮想スイッチへの接続、MAC スプーフィング、VLAN: アクセス / トランク / プライベート)</td>
+</tr>
+<tr>
+<td>(6)</td>
+<td><code>Test-VHD</code> / <code>Get-VHD</code> による仮想ディスクの確認</td>
+</tr>
+<tr>
+<td>(7)</td>
+<td>SCSI コントローラ数の調整、ハードディスクの接続 (IDE / SCSI の元の位置)、DVD ドライブ (メディアは接続しない)。チェックポイントを再現する場合は、各ディスクの差分チェーンの根を接続 (v1.03。現在の状態のディスクは (14) の最後に接続)</td>
+</tr>
+<tr>
+<td>(8)</td>
+<td>起動順序 (第 1 世代: BIOS / 第 2 世代: UEFI の起動エントリを元の NVRAM から対応付け)、セキュアブートとテンプレート、PXE、NumLock 等</td>
+</tr>
+<tr>
+<td>(9)</td>
+<td>COM ポート、フロッピードライブ (仮想フロッピーは接続しない)、TPM 等の注意</td>
+</tr>
+<tr>
+<td>(10)</td>
+<td>統合サービスの有効 / 無効 (表示名は言語で変わるため ID で特定)</td>
+</tr>
+<tr>
+<td>(11)</td>
+<td>チェックポイントの種類、自動チェックポイント</td>
+</tr>
+<tr>
+<td>(12)</td>
+<td>自動開始 / 自動停止アクション、自動開始の遅延</td>
+</tr>
+<tr>
+<td>(13)</td>
+<td>BIOS の UUID (BIOSGUID)、BIOS / マザーボード / 筐体のシリアル番号、資産タグ (WMI で設定)</td>
+</tr>
+<tr>
+<td>(14)</td>
+<td>(チェックポイントを再現する場合のみ) チェックポイントの木と現在の状態の再作成 (冒頭で補助関数を定義し、以降は 1 行で 1 つのチェックポイントを作成。各行は必要なら親のチェックポイントへ自分で戻ってから作成し、再実行しても重複しない。<a href="#snapshots">12 章</a> 参照)</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>すべての名前・パスは PowerShell の単一引用符で正しくエスケープされます (<code>'</code> や全角引用符 <code>‘’</code> を含む名前にも対応)。</li>
+<li>(3) 以降は同じ PowerShell ウインドウで順に実行してください ((3) で移動したディレクトリと、(4) で作る <code>$vm</code> 変数を後の行で使うため)。</li>
+</ul>
+<p>冒頭の手順の例 (v1.05。復元先ディレクトリが <code>E:\Hyper-V\vm bios1 サンプル♪(5)\</code> の場合):</p>
+<pre><code># (1) コマンドプロンプト (cmd) を起動
+
+# 「ファイル名を指定して実行」で以下を入力
+
+cmd
+
+# (2) PowerShell を起動
+
+powershell
+
+# (3) ディレクトリに移動
+
+E:
+cd &quot;E:\Hyper-V\vm bios1 サンプル♪(5)\&quot;
+</code></pre>
+<p><a id="procedure"></a></p>
+<h2 id="11-hyper-v">11. Hyper-V ホストでの復元手順</h2>
+<ol>
+<li>復元先ディレクトリ (<code>dst_dir/&lt;VM名&gt;/</code>) を、VM のファイルを置きたい場所 (例: <code>D:\Hyper-V\&lt;VM名&gt;\</code>) にコピーします。</li>
+<li>接続先の仮想スイッチ (元の VM と同じ名前。<code>--nwreplace</code> を指定した場合は置き換えた後の名前) が無い場合は、先に作成しておきます
+   (無い場合も接続の行が失敗するだけで、他は設定されます)。</li>
+<li><code>RestoreCommand_&lt;VM名&gt;.txt</code> を開き、(1) から順に実行します。
+   - (3) のドライブの切り替え (例: <code>E:</code>) と <code>cd</code> には、手順 1 で置いたディレクトリのドライブ名とフルパスを指定します
+     (Windows 上で <code>--target_os</code> を省略して実行した場合は、実際のパスが既に書かれています)。</li>
+<li>(6) で <code>Test-VHD</code> がすべて <code>True</code> になることを確認します。</li>
+<li>(14) がある場合は、最後の <code>Test-RestoreCheckpointTree</code> が <code>OK: ...</code> と表示することを確認します。
+   途中でエラーが表示された場合は、原因を取り除いてから (14) を最初からもう一度実行します (<a href="#snapshot-retry">12.3</a> 参照)。
+   <strong>(14) が最後まで完了するまで、VM を起動しないでください</strong> ((7) で接続した差分チェーンの根のディスクに書き込まれると、
+   そこから派生した差分ディスクが使えなくなるためです)。</li>
+<li>最後に表示される VM の設定を確認してから <code>Start-VM</code> で起動します。</li>
+</ol>
+<p><a id="snapshots"></a></p>
+<h2 id="12">12. チェックポイント (スナップショット) の再現</h2>
+<p><code>--restore_snapshot:true</code> を指定し、VM にユーザーのチェックポイントがある場合に行います (無い場合は通常どおり現在の状態だけを復元します)。</p>
+<h3 id="121">12.1 方式</h3>
+<ul>
+<li>New-VM で VM を作った後、元のチェックポイントの木を親から順に (作成日時順・深さ優先で) たどり、各チェックポイントについて
+  「元のチェックポイントが参照していたディスク (復元済みの差分ディスク) に差し替え → <code>Checkpoint-VM</code>」を行います。
+  分岐がある場合は分岐元のチェックポイントへ戻ってから (<code>Restore-VMSnapshot</code>) 次の枝を作ります (戻る操作は作成の行の中で
+  自動的に行います)。最後に、バックアップ時点で VM が使っていたディスク (現在の状態) に差し替えます。</li>
+<li><strong>VM の位置の扱い (v1.04)</strong>: VM が今どのチェックポイントの位置にいるか (現在の状態がどのチェックポイントから派生しているか) は、
+  <code>Get-VM</code> の表示 (<code>ParentSnapshotId</code>) では判断せず、(14) の中で記録します (<code>$RestorePosition</code>: 直前に作成した、または戻った
+  チェックポイントの番号。(14) の開始時や失敗の後は「不明」)。作成・接続の行は、記録した位置が必要な親でなければ (不明を含む)、
+  必ず先に親へ戻ります。実際の Windows Server 2022 で、戻った直後の <code>Get-VM</code> の位置の表示が新しい位置になっていなかったためです
+  (v1.03 までは、この表示で戻れたかどうかを確かめていたため、正しく戻れていても中止していました)。<ul>
+<li>作成したチェックポイントの親は、作成した直後にチェックポイント側の情報 (<code>Get-VMSnapshot</code> の <code>ParentSnapshotId</code>。
+  v1.04 の報告の実機の実行でも正しい値でした) で確認します (v1.05 からは、下記のとおり最大 30 秒待ちます)。</li>
+<li>戻った後は、<code>Get-VM</code> の表示が新しい位置になるまで最大 30 秒待ってから次の操作を行います。表示の更新に時間がかかった場合は、
+  「(参考: Get-VM の表示が新しい位置になるまで約 N 秒かかりました)」のように表示します (異常ではありません)。</li>
+<li>(14) の再実行などで、VM が既にいる位置へ戻る場合は、<code>Get-VM</code> の位置の表示では更新を判断できないため、ディスクの表示
+  (戻ると Hyper-V が新しい差分ディスクを作るため、戻る前と変わります) が新しくなるまで最大 30 秒待ちます。時間がかかった場合は
+  「(参考: Get-VM の表示が戻る前から同じ位置だったため、ディスクの表示が新しくなるまで約 N 秒待ちました)」と表示します。</li>
+<li>最後の <code>Test-RestoreCheckpointTree</code> は、現在の状態の派生元を <code>Get-VM</code> の表示で確認し (最大 30 秒待ちます)、それでも
+  確認できない場合は WMI (<code>root\virtualization\v2</code> の <code>Msvm_VirtualSystemSettingData</code> の <code>Parent</code>) で確認します。</li>
+</ul>
+</li>
+<li><strong>チェックポイントの一覧の扱い (v1.05)</strong>: (14) は、チェックポイントの一覧 (<code>Get-VMSnapshot</code>) を読み取るたびに、(14) の中で記録した
+  チェックポイントと、一覧の各チェックポイントの親・VM の位置 (<code>Get-VM</code> の <code>ParentSnapshotId</code>) のチェックポイントがすべて一覧に
+  表示されるまで最大 30 秒待ちます (同じ ID が重複して表示された場合は 1 個にまとめます)。実際の Windows Server 2022 で、
+  チェックポイントを作成した直後に読み取った一覧で、作成済みのチェックポイントが一時的に見つからなかったためです (v1.04 までは、
+  一覧を 1 回だけ読み取って判断していたため、親のチェックポイントへ戻る行が「チェックポイント N がこの VM に見つかりません」で
+  中止していました)。待った場合は「参考: Get-VMSnapshot の一覧に、VM のチェックポイントがすべて表示されるまで約 N 秒待ちました。」
+  のように表示します (異常ではありません)。<ul>
+<li>作成したチェックポイントは、<code>Checkpoint-VM</code> の前の一覧に無かった、同じ名前のチェックポイントとして一覧から特定します
+  (表示されるまで最大 30 秒待ちます)。v1.04 までの <code>Checkpoint-VM -Passthru</code> の戻り値は使いません。</li>
+<li>作成したチェックポイントの親は、一覧の <code>ParentSnapshotId</code> が親のチェックポイントを示すまで最大 30 秒待って確認します。
+  30 秒待っても親が表示されない (値なしの) 場合は、WMI (<code>Msvm_VirtualSystemSettingData</code> の <code>Parent</code>) で確認します。</li>
+<li>同じ名前のチェックポイントが、一覧には無いのに WMI では見つかる場合は、一覧に表示されるまで最大 30 秒待ってから
+  それを使います (重複して作らないため。表示されなければ作成せずにエラーを表示します)。</li>
+<li>最後の <code>Test-RestoreCheckpointTree</code> も、一覧が想定どおり (数・各チェックポイント・親) になるまで最大 30 秒待ってから確認し、
+  一覧に親が表示されないチェックポイントは WMI で親を確認します。</li>
+</ul>
+</li>
+<li>差分ディスクのチェーンは元のファイルを (内容を変えずに) そのまま使います。親ファイルへの参照 (親ロケータ) はツールが
+  復元先のファイル名に書き換え、書き換えの前後で親子の識別子 (parent_linkage と親の DataWriteGuid) が一致することを検証します。
+  識別子が一致しない親へ無理につなぐことはしません。</li>
+<li>チェックポイント名は「<code>YYYY/MM/DD HH:MM:SS - 元の名前</code>」(元の作成日時を、本ツールを実行したコンピュータのタイムゾーンで表したもの) になります (100 文字以内)。
+  作成日時そのものは Hyper-V の仕様上指定できないため、名前に残しています。</li>
+<li>「現在の状態」は、バックアップ時点で VM 構成が参照していたディスクそのものです (推測はしません)。
+  ただし、そのディスクとチェックポイントのディスクの間に、どのチェックポイントからも参照されない中間のディスクがある場合は、
+  それらを統合した 1 個の差分ディスクになります (v1.03。下記)。</li>
+<li><strong>ディスクの接続の順序 (v1.03)</strong>: (7) では、各ディスクの差分チェーンの根 (親の無い <code>.vhdx</code> / <code>.vhd</code>) を接続します。
+  復元した差分ディスク (<code>.avhdx</code> / <code>.avhd</code>) への差し替えは、(14) で最初のチェックポイントを作成した後に行い、
+  現在の状態のディスクは (14) の最後の <code>Set-RestoreCurrentState</code> の行で接続します。
+  v1.02 までは (7) で現在の状態のディスク (差分ディスク) を接続していましたが、チェックポイントが 1 つも無い VM に差分ディスクを
+  接続した状態から、Hyper-V がそのディスクの結合 (マージ) を保留し、以降のディスクの差し替えを
+  「ディスクを変更できません。ディスク結合が保留中です」というエラーで拒否する場合があったためです (実際の Windows Server 2022 で、
+  wbadmin のバックアップの第 2 世代 VM で発生)。</li>
+<li><strong>どのチェックポイントからも参照されない中間のディスクの統合 (v1.03)</strong>: wbadmin のバックアップでは、バックアップ時に Hyper-V が
+  一時的に作るチェックポイント (回復チェックポイント) の名残として、現在の状態のディスク (回復チェックポイントの ID の名前の、
+  通常は空の差分ディスク) と、チェックポイントのディスクの間に、どのチェックポイントからも参照されない中間の差分ディスクが残ります。
+  チェックポイントを再現する場合は、葉と中間のディスクを、最も根に近い中間のディスクの名前の 1 個の差分ディスクに統合して復元します
+  (親は、現在の状態の派生元のチェックポイントのディスクです)。同じ VM を Export-VM でエクスポートした場合と同じ構成になり、
+  チェックポイントのある VM の現在の状態のディスクとして通常の形です。統合後の内容は元の葉と一致することを検証します。
+  統合するかどうかは解析結果に「統合後の現在の状態のディスク」として表示し、RestoreCommand テキストでは「1. 概要」の
+  ファイルの一覧 (処理の内容)、経過のログ、(7) と (14) のコメントに記載します。</li>
+<li>再作成の途中で Hyper-V が自動的に作る一時的な差分ディスク (<code>*.avhdx</code> / <code>*.avhd</code>) は、使われなくなったものだけを削除します
+  (復元したファイルは削除しません)。ただし、チェックポイントへ戻った後に <code>Get-VM</code> の表示が 30 秒を超えて新しくならず、
+  ディスクの表示も古いままという極端な場合は、使われなくなった一時的な差分ディスクを特定できず、空の差分ディスクが復元先の
+  ディレクトリに残ることがあります (モックで確認。木構造・現在の状態は正しく作られ、VM の動作には影響しません)。</li>
+<li>元のチェックポイントがメモリ状態を含んでいても、再作成したチェックポイントはディスク状態のみです。</li>
+</ul>
+<h3 id="122-14">12.2 (14) のコマンドの形</h3>
+<p>(14) の冒頭で補助関数を定義し、以降は 1 行で 1 つの操作を行います。</p>
+<table>
+<thead>
+<tr>
+<th>行</th>
+<th>動作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>New-RestoreCheckpoint 番号 '名前' 親の番号 { 設定と差し替え }</code></td>
+<td>同じ名前のチェックポイントが既にあれば、何もせずに警告を表示します。無ければ、記録した VM の位置 (この (14) の中で直前に作成した、または戻ったチェックポイント) が「親の番号」でない場合 (位置が不明の場合を含む) は先にそこへ戻り (<code>Restore-VMSnapshot</code>)、メモリ・CPU 数の設定とディスクの差し替えを行ってから <code>Checkpoint-VM</code> でチェックポイントを作り、作成前の一覧に無かった同じ名前のチェックポイントを一覧から特定して (v1.05。最大 30 秒待ちます) 番号で記憶します。作成したチェックポイントの親が「親の番号」のチェックポイントであることも確認します (v1.04。v1.05 からは最大 30 秒待ち、一覧に親が表示されない場合は WMI でも確認します)。</td>
+</tr>
+<tr>
+<td><code>Set-RestoreCurrentState 親の番号 { 設定と差し替え }</code></td>
+<td>同様に、必要なら「親の番号」のチェックポイントへ戻ってから、現在の状態の設定とディスクを接続します。</td>
+</tr>
+<tr>
+<td><code>Test-RestoreCheckpointTree @{ 番号 = 親の番号; ... } 現在の状態の親の番号 @{ '位置' = '現在の状態のディスク'; ... }</code></td>
+<td>チェックポイントの数・親子関係・各チェックポイントのディスク・現在の状態 (派生元と、v1.03 からは各ディスクのファイル名) を確認し、<code>OK: ...</code> または <code>NG: ...</code> を表示します。現在の状態の派生元は、<code>Get-VM</code> の表示が新しい位置になるまで最大 30 秒待って確認し、確認できなければ WMI で確認します (v1.04)。v1.05 からは、チェックポイントの一覧が想定どおりになるまで最大 30 秒待ってから確認し、一覧に親が表示されないチェックポイントは WMI で親を確認します。</td>
+</tr>
+<tr>
+<td><code>Switch-RestoreDisk 種類 番号 位置 'ファイル名'</code></td>
+<td>(上の行の <code>{ }</code> の中で使用) 指定した位置のディスクを、復元したファイルに差し替えます。既に同じファイルが接続されていれば何もしません (v1.03)。</td>
+</tr>
+</tbody>
+</table>
+<p>戻る操作は <code>Restore-RestoreCheckpoint 番号</code> (記憶したチェックポイントを ID で特定して <code>Restore-VMSnapshot</code>) で行います。
+上の行の中から自動的に呼ばれるため、(14) に戻るだけの行はありません (分岐の箇所にはコメントで説明があります)。
+v1.04 では、補助関数の定義の前の行 <code>$RestoreCheckpoints = @{}; $RestorePosition = @{ Index = -1 }</code> で、記憶したチェックポイントと
+VM の位置 (-1 は不明) を初期化します。戻った後の待ち合わせ (<code>Wait-RestorePosition</code>。既にいる位置へ戻った場合のディスクの表示の
+待ち合わせは <code>Restore-RestoreCheckpoint</code> の中で行います) と、WMI による位置の確認 (<code>Test-RestorePositionWmi</code>) も補助関数として
+定義されます。v1.05 では、チェックポイントの一覧を待ち合わせて読み取る <code>Get-RestoreSnapshotList</code>、記録したチェックポイントを
+一覧から探す <code>Find-RestoreSnapshot</code>、WMI でチェックポイントを読み取る <code>Get-RestoreSnapshotWmi</code> と、WMI で親を確認する
+<code>Test-RestoreSnapshotParentWmi</code> も定義されます。</p>
+<p>例 (チェックポイント 4 個で、1 から 2 と 3 に分岐し、3 の子が 4、現在の状態は 4 から派生):</p>
+<pre><code class="language-powershell">New-RestoreCheckpoint 1 '2026/12/12 02:10:26 - 1 初期状態' 0 { Set-VMMemory ...; Set-VMProcessor ...; Switch-RestoreDisk IDE 0 0 'vm C.vhdx'; Switch-RestoreDisk SCSI 1 12 'vm D.vhdx' }
+New-RestoreCheckpoint 2 '2026/12/12 02:11:22 - 2 次の状態' 1 { ...; Switch-RestoreDisk IDE 0 0 'vm C_BA20....avhdx'; Switch-RestoreDisk SCSI 1 12 'vm D_157C....avhdx' }
+# この行は、先に親のチェックポイント 1 へ戻ってから作成します (直前に作成したチェックポイントの子ではないため)。
+New-RestoreCheckpoint 3 '2026/12/12 02:16:38 - 3 分岐状態＃１' 1 { ... }
+New-RestoreCheckpoint 4 '2026/12/12 02:17:08 - 4 分岐状態＃２' 3 { ... }
+Set-RestoreCurrentState 4 { ...; Switch-RestoreDisk IDE 0 0 'vm C_E2FB....avhdx'; Switch-RestoreDisk SCSI 1 12 'vm D_85A4....avhdx' }
+Test-RestoreCheckpointTree @{ 1 = 0; 2 = 1; 3 = 1; 4 = 3 } 4 @{ 'IDE_0_0' = 'vm C_E2FB....avhdx'; 'SCSI_1_12' = 'vm D_85A4....avhdx' }
+</code></pre>
+<p>この例の (7) では、<code>vm C.vhdx</code> と <code>vm D.vhdx</code> (差分チェーンの根) を接続しています (v1.03)。チェックポイント 1 の行の
+<code>Switch-RestoreDisk</code> は、既に同じファイルが接続されているため何もせずに <code>Checkpoint-VM</code> を実行し、チェックポイント 2 以降の行で
+差分ディスクに差し替えます。</p>
+<p><a id="snapshot-retry"></a></p>
+<h3 id="123">12.3 安全のための仕組みと、失敗したときのやり直し方</h3>
+<ul>
+<li>チェックポイントは名前で探さず、作成時に特定したチェックポイント (ID) で扱います。Hyper-V では同じ名前のチェックポイントを
+  複数作れるため、名前で探すと複数が見つかって失敗することがあるためです (v1.00 の不具合の原因)。v1.05 からは、作成した直後に、
+  作成前の一覧に無かった同じ名前のチェックポイントとして一覧から特定します。</li>
+<li>各行は、作成・接続の前に、記録した VM の位置が必要な親のチェックポイントでなければ (位置が不明の場合を含む)、自分で親へ戻ります。
+  そのため、前の行が失敗していても、行を再実行しても、チェックポイントは必ず元と同じ親の下に作られます。親のチェックポイントが
+  まだ無い場合や、戻る操作に失敗した場合は、作成せずにエラーを表示します。作成したチェックポイントの親は、作成した直後に
+  チェックポイント側の情報で確認します (v1.04)。</li>
+<li>戻るときに、復元したディスクが現在の状態として接続されている場合は、戻る操作で破棄されないよう、先に VM から外します
+  (ファイルは削除しません。後の行で接続し直します)。</li>
+<li>同じ行や (14) 全体を誤って 2 回以上実行しても、チェックポイントは重複して作られません (作成済みのものは警告を表示して飛ばします)。
+  (14) をすべて実行し終えた後に再実行した場合は、チェックポイントは警告を表示して飛ばし、現在の状態の行だけが、派生元の
+  チェックポイントへ戻ってから同じディスクを接続し直します (v1.04。(14) の開始時は位置が「不明」になるため。結果は変わりません)。</li>
+<li>ディスクの差し替えに失敗した場合は、チェックポイントを作りません。</li>
+<li>VM が起動している (停止していない) 場合は、何も変更せずにエラーを表示します。(14) は VM を停止した状態で実行してください。</li>
+<li><strong>エラーが表示された場合</strong>は、その原因 (ファイルが無い、VM が起動している等) を取り除いてから、
+  <strong>(14) を最初 (<code>$RestoredFiles = ...</code> の行) からもう一度実行</strong>してください。作成済みのチェックポイントは飛ばし、足りないものを
+  正しい位置に作成して完成させます。</li>
+<li>PowerShell を閉じてしまった場合は、(2) と (3) を実行し直し、<code>$RestoreDir = (Get-Location).ProviderPath</code> と
+  <code>$vm = Get-VM -Name '&lt;VM名&gt;'</code> を実行してから、(14) を最初から実行します (具体的なコマンドは (14) の冒頭のコメントに書かれています)。</li>
+<li>最後の <code>Test-RestoreCheckpointTree</code> が <code>OK: ...</code> と表示すれば、木構造・各チェックポイントのディスク・現在の状態は想定どおりです。</li>
+<li>作成したチェックポイントが 30 秒待っても一覧で特定できない場合は、「…を作成しましたが、30 秒待っても Get-VMSnapshot の一覧で
+  特定できませんでした。」というエラーになります (v1.05)。しばらく待ってから (14) を最初からもう一度実行してください。
+  作成済みのチェックポイントは、同じ名前のものとして見つけて使うため、重複して作られません (<a href="#snapshot-limits">12.4</a> の最後の項目の場合を除きます)。</li>
+<li>v1.03 以前のコマンド列で「チェックポイント N へ戻った後も、VM の位置が想定と異なります」のエラーになった場合は、
+  v1.05 でやり直してください (<a href="#faq-position">よくある質問</a>)。</li>
+<li>v1.04 以前のコマンド列で「チェックポイント N へ戻れませんでした: チェックポイント N がこの VM に見つかりません」のエラーに
+  なった場合も、v1.05 でやり直してください (<a href="#faq-list">よくある質問</a>)。</li>
+<li><strong>「ディスクを変更できません。ディスク結合が保留中です」のエラーの場合は、(14) を再実行せずに、最初からやり直してください</strong>。
+  Hyper-V が、復元したディスクの結合 (マージ) を保留しているか、既に結合を始めている (復元したディスクの内容を変更している)
+  可能性があるためです。この VM を <code>Remove-VM</code> で削除し、復元先ディレクトリのファイルもすべて削除してから、本ツールで
+  復元準備をやり直してください (<a href="#faq-merge-pending">よくある質問</a>)。</li>
+</ul>
+<p><a id="snapshot-limits"></a></p>
+<h3 id="124">12.4 制限</h3>
+<ul>
+<li>元の木に根 (親の無いチェックポイント) が複数ある場合、2 つ目以降の根は、直前に作成したチェックポイントの子として作成されます
+  (Hyper-V では、チェックポイントがある VM に新しい根を作れないため)。</li>
+<li>元の現在の状態に親が無い (チェックポイントがあるのに、どのチェックポイントからも派生していない) 場合も、同じ理由で、
+  最後に作成した位置から派生する形になります。いずれもコメントと「バージョン互換注意事項」に記載されます。</li>
+<li><code>Get-VMSnapshot</code> の一覧の乱れが 30 秒を超えて続く場合は、エラーで中止するため、(14) の再実行が必要になります (v1.05)。
+  WMI が使えない環境 (手順 (2) の <code>powershell</code> ではなく PowerShell 7 (<code>pwsh</code>) で実行した場合など。<code>Get-WmiObject</code> が無いため) で、
+  乱れが続いている間に再実行した場合は、作成済みのチェックポイントを見落として、重複して作ることがあります (最後の
+  <code>Test-RestoreCheckpointTree</code> が、チェックポイントの数の違いで <code>NG</code> を表示します)。その場合は、VM を削除し、
+  復元先ディレクトリのファイルもすべて削除してから、復元準備をやり直してください。</li>
+<li>どのチェックポイントからも参照されない中間のディスクの統合 (v1.03) は VHDX 形式だけが対象です。VHD 形式 (<code>.vhd</code> / <code>.avhd</code>) の
+  チェーンの場合は、従来どおりそのまま復元し、解析結果に警告を表示します (この場合も (7) では差分チェーンの根を接続します)。</li>
+</ul>
+<p><a id="versions"></a></p>
+<h2 id="13-os">13. 復元先 OS と構成バージョン</h2>
+<table>
+<thead>
+<tr>
+<th>復元先 OS</th>
+<th>サポートする構成バージョン</th>
+<th>New-VM のパラメーター</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Windows Server 2012</td>
+<td>4.0</td>
+<td><code>-Generation</code> / <code>-Version</code> 無し (第 1 世代のみ)</td>
+</tr>
+<tr>
+<td>Windows Server 2012 R2</td>
+<td>5.0</td>
+<td><code>-Generation</code> のみ</td>
+</tr>
+<tr>
+<td>Windows Server 2016</td>
+<td>5.0, 6.2, 7.0, 7.1, 8.0</td>
+<td><code>-Generation</code>, <code>-Version</code></td>
+</tr>
+<tr>
+<td>Windows Server 2019</td>
+<td>5.0 ～ 9.0</td>
+<td>同上</td>
+</tr>
+<tr>
+<td>Windows Server 2022</td>
+<td>8.0 ～ 10.0</td>
+<td>同上</td>
+</tr>
+<tr>
+<td>Windows Server 2025</td>
+<td>8.0 ～ 12.0</td>
+<td>同上</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>復元元の構成バージョンが復元先でサポートされていればその版を、されていなければ最も近い版
+  (新しすぎる場合はサポート最大版、古すぎる場合はサポート最小版、範囲内だが表に無い版の場合はそれ以上で最も近い版) を選び、
+  <code>-Version</code> を明示します (対応 OS のみ)。</li>
+<li><code>CheckpointType</code> は 2016 以降、<code>AutomaticCheckpointsEnabled</code> は 2019 以降、セキュアブートのテンプレート指定は 2016 以降でのみ出力します。</li>
+<li>版を下げる・上げることで再現できない機能があれば、RestoreCommand テキストの「バージョン互換注意事項」に列挙します。</li>
+</ul>
+<p><a id="limitations"></a></p>
+<h2 id="14">14. 再現できない事項・制限事項</h2>
+<ul>
+<li><strong>メモリ状態 (保存状態) は復元しません</strong>。<code>-CaptureLiveState CaptureSavedState</code> のエクスポートや、メモリ状態付きのチェックポイントも、
+  ディスクの状態だけを復元します (ゲスト OS は電源断後の起動と同様になります)。</li>
+<li><strong>仮想 TPM・キー記憶域ドライブの鍵</strong>、シールドされた VM の鍵は復元できません。必要なら新しい鍵で有効化し、
+  BitLocker 等は回復キーで解除してください。</li>
+<li>DVD の ISO、仮想フロッピーの VFD は接続しません (ドライブだけを作ります)。</li>
+<li>第 2 世代 VM を Windows Server 2012 (第 2 世代非対応) へ復元する場合は第 1 世代として作成されるため、起動しない可能性が高いです。</li>
+<li>仮想スイッチそのものやパススルーディスク等のホスト依存の資源は作成しません (仮想スイッチは接続先の名前を案内し、パススルーディスクは警告を表示します)。
+  ファイバーチャネル・GPU 等の割り当ても再現しません。</li>
+<li>チェックポイントの作成日時は、名前に元の日時を入れることで残します (Hyper-V 上の作成日時は再作成した日時になります)。</li>
+<li>差分 VHDX で「UNMAPPED (トリム済み)」状態のブロックは、Microsoft の実装と同じくゼロとして読みます (MS-VHDX 仕様上「ゼロ
+  または以前の内容」のどちらも許される領域で、ゲスト OS が使っていない領域です)。</li>
+<li>統合後の VHDX のブロックサイズは、根の仮想ディスクのブロックサイズ (VHD の場合は 32 MB) になります。</li>
+</ul>
+<p><a id="safety"></a></p>
+<h2 id="15">15. 安全性に関する設計</h2>
+<ul>
+<li><strong>復元元は常に読み取り専用</strong>で開きます。復元元のファイルを書き換える・名前を変える・削除することはありません。
+  ログファイルも、復元元 (<code>src_dir</code>) の中には作りません (v1.06。<a href="#log">16 章</a>)。</li>
+<li>同じ VM 名のバックアップが複数ある場合は、古い時点の状態を誤って復元しないよう、バックアップ実行日時を複数の根拠で確かめてから
+  最新のものを選びます。最新のものを選べなかった場合は【重要】の警告を表示します (v1.06。<a href="#selection">5.4</a>)。</li>
+<li><code>dst_dir</code> が <code>src_dir</code> と同じ、またはその中 (あるいは <code>src_dir</code> を含む) 場合は、安全のため実行を拒否します。</li>
+<li>既存のファイルは上書きしません (出力先は <code>&lt;VM名&gt;(N)</code> 方式で新しく作ります。テキストも新規作成のみ)。</li>
+<li>同じ <code>dst_dir</code> に対して本ツールを同時に複数起動しないでください (想定していません。万一衝突した場合も既存のファイルは上書きされず、
+  その VM が致命的エラーとして報告されます)。</li>
+<li>差分ディスクの親子関係は識別子で検証し、一致しない親へは決してつなぎません。</li>
+<li>チェックポイントの再現コマンド ((14)) は、再実行しても重複せず、各行が必要な親の位置へ自分で戻ってから作成するため、
+  誤った位置にチェックポイントを作りません (v1.04 からは、作成した直後にチェックポイントの親も確認します。v1.05 からは、
+  チェックポイントの一覧が一時的に乱れても、一覧が揃うまで最大 30 秒待ってから判断します)。途中で失敗しても
+  (14) の再実行で完成します (<a href="#snapshot-retry">12.3</a>)。</li>
+<li>コピーしたファイルは CRC32C で、統合した VHDX は構造の再読込と内容の抜き取り比較で検証します。</li>
+<li>致命的なエラーが起きた場合、書きかけ (途中まで書いた) のファイルは削除します (書き終えて検証済みのファイルは残します)。</li>
+</ul>
+<p><a id="log"></a></p>
+<h2 id="16">16. ログファイル</h2>
+<ul>
+<li>ログファイル <code>DnHyperVRestoreTool-Log-YYYYMMDD-HHMMSS.MMM.log</code> (起動日時のローカル時刻、MMM はミリ秒) の保存先は、
+  次の順に決めます (v1.06。v1.05 までは起動時のカレントディレクトリ)。<ol>
+<li><strong>(ア)</strong> 本ツールの実行可能ファイル (<code>DnHyperVRestoreTool.exe</code> / <code>DnHyperVRestoreTool.dll</code>) があるディレクトリの
+   <code>DnHyperVRestoreTool-Logs</code> (以下 EXE_LOG_DIR)。無ければ作成します。EXE_LOG_DIR にログを書き込めた場合 (パターン (i)) は、ここに保存します。</li>
+<li><strong>(イ)</strong> EXE_LOG_DIR を作成できない、または書き込めない場合 (パターン (ii)) は、実行開始時のカレントディレクトリ (当初の仕様の場所)。</li>
+<li><strong>(ウ)</strong> (ア) にも (イ) にも保存できない場合は、ユーザのホームディレクトリ (Windows では <code>%USERPROFILE%</code>、Linux 等では <code>$HOME</code>) の
+   <code>DnHyperVRestoreTool-Logs</code> (無ければ作成)。
+- 復元元 (<code>src_dir</code>) の中にある場所は、復元元を変更しないため使わず、次の候補へ進みます。
+- 書き込めるかどうかは、実際にログファイルを作成し、最初の行を書き込んでディスクへのフラッシュまで成功するかで判定します。
+  失敗した場合は、作成したファイル (と今回作成したディレクトリ) を削除して次の候補へ進みます。
+- どこに保存したかと、その理由 (書き込めなかった場所とその原因を含む) を、起動直後に画面に表示し、ログにも記録します。
+  どこにも保存できない場合は、その旨と各場所の原因を画面に表示し、ログファイル無しで処理を続けます。
+- 同名のファイルがあれば追記します。</li>
+</ol>
+</li>
+</ul>
+<p>表示の例:</p>
+<p><code>ログの保存先: C:\Tools\DnHyperVRestoreTool\DnHyperVRestoreTool-Logs\
+    理由: パターン (i): 本ツールの実行可能ファイルがあるディレクトリの DnHyperVRestoreTool-Logs (今回作成しました) に、ログを書き込めたためです。</code></p>
+<p><code>ログの保存先: D:\Work\
+    理由: パターン (ii): 実行可能ファイルのディレクトリの DnHyperVRestoreTool-Logs (EXE_LOG_DIR) を作成できない、または書き込めないため、当初の仕様どおり実行開始時のカレントディレクトリに保存します。
+    書き込めなかった場所:
+      (ア) EXE_LOG_DIR C:\Program Files\DnHyperVRestoreTool\DnHyperVRestoreTool-Logs: ディレクトリを作成できません (…)</code>
+- 各行は <code>2026/12/11 13:45:07.123: 本文</code> の形式です。大きな処理の区切りには <code>###### =========================================</code> と見出しを出力します。
+- 画面に表示した内容に加え、解析の詳細 (各ファイルのヘッダ情報、親子関係の判断、検証結果等) も記録します。
+- 仮想ディスクのコピー・統合・検証の進捗は、約 3 秒ごとに画面に表示しますが、ログファイルには記録しません (ログが長くなりすぎるため)。
+  ログファイルには、仮想ディスク (ファイル) ごとに次の 2 回だけ記録します。
+    - 開始時: <code>[開始]</code> の行と、0% の進捗 (ファイル / VM / 全体)
+    - 完了時: <code>[完了]</code> の行と、100% の進捗、<strong>実際の所要時間</strong> (<code>所要時間 時:分:秒 (秒数)</code>) と平均速度
+- 最後のサマリには、VM ごとの所要時間と全体の所要時間を表示し、ログファイルにも記録します。
+- RestoreCommand テキストの「経過のログ」も、同じ規則で記録します。</p>
+<p>記録の例:</p>
+<pre><code>2026/12/12 20:16:18.962: [開始] VM 1/1 'vm' ファイル 1/10: コピー (VHDX (可変)) : vm C.vhdx
+2026/12/12 20:16:18.962:     ファイル: 0.0 / 2,884.0 MB (0.0%)  経過 00:00:00
+2026/12/12 20:16:18.962:     VM: 0.0 / 4,376.0 MB (0.0%)  経過 00:00:00  /  全体: 0.0 / 4,376.0 MB (0.0%)  経過 00:00:00
+2026/12/12 20:16:25.061:   コピー検証 OK (CRC32C=BD26914F): ...
+2026/12/12 20:16:25.061: [完了] VM 1/1 'vm' ファイル 1/10: コピー (VHDX (可変)) : vm C.vhdx
+2026/12/12 20:16:25.061:     ファイル: 2,884.0 / 2,884.0 MB (100.0%)  所要時間 00:00:06 (6.1 秒)  (平均 472.8 MB/秒)
+2026/12/12 20:16:25.061:     VM: 2,884.0 / 4,376.0 MB (65.9%)  経過 00:00:06  残り約 00:00:03  /  全体: 2,884.0 / 4,376.0 MB (65.9%)  経過 00:00:06  残り約 00:00:03
+</code></pre>
+<ul>
+<li>行ごとに書き込みとフラッシュを行うため、途中で異常終了してもその直前までの記録が残ります。</li>
+<li>終了時に「ログを (フルパス) に保存しました。」と表示します。</li>
+</ul>
+<p><a id="exitcodes"></a></p>
+<h2 id="17">17. 終了コード</h2>
+<table>
+<thead>
+<tr>
+<th>コード</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>正常終了 (解析のみ、またはすべての VM の復元準備に成功。警告があっても 0)</td>
+</tr>
+<tr>
+<td>1</td>
+<td>引数の誤り等で処理を開始できなかった (<code>--nwreplace</code> / <code>--include</code> / <code>--exclude</code> の書式の誤りを含む)</td>
+</tr>
+<tr>
+<td>2</td>
+<td>1 個以上の VM で致命的なエラーが発生した (他の VM は処理済み)</td>
+</tr>
+<tr>
+<td>3</td>
+<td>バックアップデータが見つからなかった、または <code>--include</code> / <code>--exclude</code> に一致する VM が無く、復元の対象が無かった</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>同じ VM 名のバックアップの選定に関する【重要】の警告や、事前検査で検出した問題があっても、終了コードは上の表のとおりです
+  (それだけでは 0 のままです。v1.06)。画面またはログの警告を確認してください。</li>
+</ul>
+<p><a id="verification"></a></p>
+<h2 id="18">18. 動作検証の内容</h2>
+<p>開発時に、実際の Hyper-V で作成したサンプルデータ 24 パターンで検証しました。</p>
+<ul>
+<li>内訳: Windows Server 2012 R2 世代のホスト (構成バージョン 5.0、XML) と Windows Server 2022 のホスト (構成バージョン 10.0、VMCX) ×
+  第 1 世代 / 第 2 世代 × Export-VM / wbadmin × 「通常 (チェックポイント無し、または初期化後の状態)」「チェックポイント 4 個 (分岐あり)」「分岐の先で現在の状態」。</li>
+<li>仮想ディスク: システムディスク (ext4、512 バイトセクタ) と 63 TB の NTFS ディスク (4096 バイトセクタ) の 2 台。差分チェーンは最大 5 層。</li>
+<li>検証方法 (本ツールとは独立した実装で確認):<ul>
+<li>統合した VHDX と元の差分チェーンの内容を、別途作成した独立の VHDX リーダーで全データ範囲にわたり比較 → 全 24 パターンで一致。</li>
+<li>チェックポイント再現用にコピーした各ファイルを、元ファイルとセクタ単位 (存在の有無とデータ) で比較し、書き換えた親ロケータで
+  親子関係が識別子一致により解決できることを確認。</li>
+<li>qemu-img check、libvhdi (vhdiinfo / vhdimount) で出力ファイルの構造を確認。</li>
+<li>取り出した仮想ディスク内の ext4 / NTFS のテスト用ファイルの内容が、各チェックポイント・現在の状態ごとに作成手順どおりであることを確認。</li>
+<li>生成した PowerShell コマンド列を PowerShell のパーサーで構文検査 (全 OS 指定で構文エラー無し)。</li>
+</ul>
+</li>
+<li>異常系: 親ディスクの欠落 (致命的エラーと <code>_ERROR.txt</code>、他の VM は継続)、引数の誤り、復元先と復元元の重なり、英語環境の表示。</li>
+</ul>
+<h3 id="v101">v1.01 で追加した検証</h3>
+<ul>
+<li>Hyper-V のコマンドレットの動作 (チェックポイントの作成で自動の差分ディスクができる、戻ると現在の状態が破棄される、
+  同じ名前のチェックポイントを作れる、等) を模したモックを PowerShell 7 で作成し、その上で生成したコマンド列の (4)〜(14) を
+  実行して、再作成されたチェックポイントの木・各チェックポイントのディスク・現在の状態を、元の木と照合しました。
+  チェックポイントのある全 VM について、通常の実行、各行の 2 回実行、(14) 全体の再実行、<code>Restore-VMSnapshot</code> の失敗からのやり直し、
+  <code>Checkpoint-VM</code> の失敗からのやり直し、途中までの実行の後の全体の実行、VM が起動中の実行 (何も変更されないこと) とその後のやり直し、
+  最初のチェックポイント作成行の重複、の 8 通りで、いずれも元の木と一致し、復元したファイルの削除や一時ファイルの残存が無いことを確認しました。</li>
+<li>同じモックで v1.00 のコマンド列を実行し、チェックポイントの作成行が 2 回実行されると、報告と同じ内容のエラー
+  (<code>System.Object[]</code> を <code>VMSnapshot</code> に変換できない) が発生し、その後の行でチェックポイントが誤った位置に作られることを再現しました。</li>
+<li>ログファイルと RestoreCommand テキストに数秒ごとの進捗が含まれず、仮想ディスクごとの開始・完了と所要時間が記録されること。</li>
+</ul>
+<h3 id="v102">v1.02 で追加した検証</h3>
+<ul>
+<li><code>--nwreplace</code> / <code>--include</code> / <code>--exclude</code> の解釈を 44 通りの指定で確認しました (区切り文字 <code>,</code> <code>;</code> 空白、<code>=</code> の前後の空白、
+  ワイルドカード、大文字小文字の違い、<code>'...'</code> / <code>"..."</code> による囲み、コマンドプロンプトで <code>'...'</code> が空白で分かれた形、
+  規則の順序、複数回の指定、英語環境、および書式の誤り 16 通り (すべて起動時に致命的エラーとして中断し、何も処理しないこと))。</li>
+<li><code>--include</code> と <code>--nwreplace</code> を指定して実際に復元準備を行い (チェックポイント再現 / 統合の両方式)、対象の VM だけが処理されること、
+  生成したコマンド列の <code>Connect-VMNetworkAdapter</code> が置き換えた後の名前になっていること、構文エラーが無いこと、
+  (14) をモック上で実行して元の木と一致することを確認しました。</li>
+<li>オプションを指定しない場合の動作が v1.01 と変わらないことを、全 24 パターン × 2 方式の回帰、モックによる (14) の検証、
+  および v1.01 との出力の比較で確認しました (画面表示・ログ・出力する仮想ディスクは v1.01 と同じです。RestoreCommand テキストは、
+  (5) に <code>--nwreplace</code> の案内のコメントが 1 行加わる点だけが違います)。</li>
+</ul>
+<h3 id="v103">v1.03 で追加した検証</h3>
+<ul>
+<li>モックに「ディスク結合の保留」の規則 (チェックポイントが 1 つも無い VM に差分ディスクを接続すると結合が保留になり、
+  以後のディスクの変更とチェックポイントの作成が失敗する) を加えました。報告のあった VM の v1.02 のコマンド列をこの規則で実行すると、
+  報告と同じく (14) の最初のディスクの差し替えが「ディスク結合が保留中」で失敗し、チェックポイントが 1 つも作成されないことを
+  再現しました。v1.03 のコマンド列では、この規則の下でも、チェックポイントのある全 VM について v1.01 からの 8 通りの実行
+  (通常・2 回実行・再実行・失敗からのやり直し等) と規則だけを有効にした実行の計 9 通りすべてで、元の木・各チェックポイントのディスク・
+  現在の状態のディスクと一致しました (代表の VM で、全 OS 指定・英語環境でも同様)。</li>
+<li>現在の状態のディスクの統合 (7.2 の wbadmin の形) について:<ul>
+<li>サンプルのすべての wbadmin のバックアップ (チェックポイントのあるもの) で、統合後の現在の状態のディスクを起点にした差分チェーン
+  全体の内容が、元の葉を起点にしたチェーン全体と全範囲で一致すること、出力したディスクの名前と親子関係が、同じ VM を Export-VM で
+  エクスポートしたサンプルを復元したものと同じになること (エクスポートとバックアップの間に現在のディスクが作り直されていた 1 組を除く)
+  を確認しました。</li>
+<li>サンプルの葉にはデータがほとんど無いため、本ツールとは独立に作成したデータのある差分ディスク (3 層。ブロックの大きさ・状態・
+  セクタビットマップの有無の組み合わせ、512 / 4096 バイトセクタ、63 TB のディスクの末尾まで) を重ねた VM で統合し、
+  統合したファイルの構造 (独立の検査と libvhdi) と内容 (独立の VHDX リーダーで全範囲を比較) を確認しました。</li>
+</ul>
+</li>
+<li>全 24 パターン × 2 方式の回帰と、v1.02 との出力の比較 (違いが統合とディスクの接続の順序に関する部分だけであること、
+  統合モードの仮想ディスクとコマンド列は v1.02 と同じであること) を行いました。</li>
+</ul>
+<h3 id="v104">v1.04 で追加した検証</h3>
+<ul>
+<li>モックに「表示の遅れ」の規則 (チェックポイントへ戻った後、<code>Get-VM</code> の <code>ParentSnapshotId</code> がしばらく前の位置のまま、または値なしになる。
+  ドライブの表示も遅れる場合、WMI が使えない場合を含む) を加えました。報告のあった VM の v1.03 のコマンド列をこの規則で実行すると、
+  報告と同じく、チェックポイント 3 の作成と現在の状態の再現が「…へ戻った後も、VM の位置が想定と異なります」で中止され、
+  最後の確認が同じ 8 件の問題を表示することを再現しました。</li>
+<li>v1.04 のコマンド列では、チェックポイントのある全 VM について、v1.03 までの 9 通りの実行に、この規則を有効にした 11 通り
+  (通常・2 回実行・再実行・失敗からのやり直し・途中からの実行・起動中の実行・重複実行の各組み合わせ) を加えた計 20 通りすべてで、
+  元の木・各チェックポイントのディスク・現在の状態と一致しました (代表の VM で、全 OS 指定・英語環境でも同様)。
+  <code>Get-VM</code> の表示が更新されず WMI も使えない場合は、木と現在の状態は正しく作られ、最後の確認だけが現在の状態の派生元を
+  「確認できません」と表示します。</li>
+<li>最初の確定候補の検証では、再実行で VM が既にいるチェックポイントへ戻る場合に、ディスクの表示も遅れると一時的な差分ディスクが
+  残り、最後の確認が誤って NG になる組み合わせが見つかったため、この場合の待ち合わせを追加してから確定し、検証をやり直しました。</li>
+<li>全 24 パターン × 2 方式の回帰と、v1.03 との出力の比較 (版の表示と日時を除き、違いがチェックポイント再現モードの (14) の
+  補助関数・初期化の行・説明のコメントだけであること、仮想ディスクの名前と大きさ・画面表示 (解析結果を含む)・統合モードの
+  コマンド列は v1.03 と同じであること) を行いました。</li>
+</ul>
+<h3 id="v105">v1.05 で追加した検証</h3>
+<ul>
+<li>モックに「一覧の乱れ」の規則 (チェックポイントを作成した後、または戻った後のしばらくの間、<code>Get-VMSnapshot</code> の一覧が空になる、
+  最も新しいチェックポイントだけになる、重複する、最も新しいチェックポイントが無い、最も新しいチェックポイントの親が値なしになる) を
+  加えました。報告のあった VM の v1.04 のコマンド列 (報告のテキストそのものと、v1.04 で作り直したもの) を、この規則 (空・最も新しい
+  ものだけ・重複のいずれか) で実行すると、報告と同じく、チェックポイント 3 の作成が「チェックポイント 1 へ戻れませんでした:
+  チェックポイント 1 がこの VM に見つかりません。」で中止され、チェックポイント 4 も作成されず、最後の確認が同じ 3 件の問題を
+  表示することを再現しました。</li>
+<li>v1.05 のコマンド列では、チェックポイントのある全 VM について、v1.04 までの 20 通りの実行に、この規則を有効にした 18 通り
+  (乱れの種類・乱れが続く長さ・戻った後の乱れ・<code>Get-VM</code> の表示の遅れや WMI が使えない場合との組み合わせ、2 回実行・再実行・
+  途中からの実行・失敗からのやり直し・起動中の実行・重複実行) を加えた計 38 通りすべてで、元の木・各チェックポイントのディスク・
+  現在の状態と一致しました (代表の VM で、全 OS 指定・英語環境でも同様)。</li>
+<li>開発中のモックの検証で、WMI で同じ名前のチェックポイントを探す式の誤り (PowerShell のメソッド呼び出しの引数の解釈) と、
+  途中までの実行の後に (14) を実行した際に一覧が乱れ、WMI も使えない場合に、安全に中止するものの完成しない組み合わせが
+  見つかったため、修正してから確定しました。また、いったん確定した後のコードの見直しで、作成したチェックポイントを特定する処理の
+  予備の分岐 (名前が一致しなくても、新しいものが 1 個だけならそれとする) に、30 秒を超える一覧の乱れと再実行が重なると別の
+  チェックポイントを取り違える可能性が見つかったため、これを削除して確定し直し、すべての検証をやり直しました。</li>
+<li>一覧の乱れが 30 秒を超えて続く極端な場合 (モックで 90 秒) は、作成したチェックポイントを特定できずに「特定できませんでした」の
+  エラーで中止し (重複したチェックポイントは作りません)、(14) を最初から再実行すると、作成済みのものを使って続きを作成することを
+  確認しました (乱れが続く間も、再実行のたびに、前回までに作成したチェックポイントの子を作成して、木の 1 段ずつ進みます)。
+  この確認は WMI が使える条件で行いました。WMI が使えない場合の制限は <a href="#snapshot-limits">12.4</a> を参照してください。</li>
+<li>冒頭の手順 (3) の行: 様々な復元先ディレクトリ (ドライブ文字が小文字、ドライブのルート、UNC パス、<code>$</code>・<code>[</code>・<code>'</code>・バッククォート・
+  全角の引用符などを含む名前) について生成される行を PowerShell のパーサーで構文検査し、PowerShell 7 で実際に <code>cd</code> して
+  そのディレクトリへ移動できることを確認しました (Linux 上のディレクトリで代用)。</li>
+<li>全 24 パターン × 2 方式の回帰と、v1.04 との出力の比較 (版の表示と日時を除き、違いが冒頭の (1)〜(3) の手順・(4) の警告の文言・
+  チェックポイント再現モードの (14) の補助関数と説明のコメントだけであること、仮想ディスクの名前と大きさ・画面表示 (解析結果を
+  含む) は v1.04 と同じであること) を行いました。</li>
+</ul>
+<h3 id="v106_1">v1.06 で追加した検証</h3>
+<ul>
+<li>報告のあった VM (WS2012 R2 のホストで、稼働中にバックアップされた VM。現在の状態の差分ディスクが自動回復で改名されて保存されて
+  いたもの) の実際のバックアップ (のコピー) から、報告と同じオプションで復元準備を行い、正常に終了すること、出力した仮想ディスク
+  (改名された差分ディスクとその親を統合したもの) の内容が元の差分チェーンと全データ範囲で一致すること (本ツールとは独立した実装で
+  確認)、ゲスト内の NTFS のパーティションが読めること、生成したコマンド列に構文エラーが無いことを確認しました。</li>
+<li>同じバックアップの保存先にある 22 個の VM のバックアップの解析 (読み取りのみ): v1.05 では 17 個が復元可能 (改名のある 5 個が
+  「仮想ディスクが復元元に見つかりません」)、v1.06 では 22 個すべてが復元可能になりました。</li>
+<li>合成テスト: サンプルの wbadmin のバックアップ (チェックポイント 4 個、仮想ディスク 2 台) のコピーの中で、現在の状態の差分ディスク
+  2 個を自動回復の形の名前 (<code>&lt;親の名前&gt;-AutoRecovery.avhdx</code>) に改名し、改名の記録を入れたもの。v1.05 は報告と同じく復元できず、
+  v1.06 は統合モード・チェックポイント再現モードとも成功し、出力した仮想ディスクの名前と大きさが改名前のサンプルの復元と同一で、
+  内容も元のバックアップと一致しました。生成したコマンド列は、Hyper-V モックの 38 通りの実行ですべて想定どおりでした。</li>
+<li>回帰: 全 24 パターンを、バックアップ 1 個ずつ 2 方式 (統合 / チェックポイント再現) で v1.05 と v1.06 により復元準備し (各 48 回)、
+  出力した仮想ディスクの名前と大きさがすべて同一で、独立した実装による検証もすべて一致することを確認しました。画面表示と
+  RestoreCommand テキストの違いは、ログの保存先の表示、事前検査の問題の報告 (0 件)、バックアップ日時の行だけです。</li>
+<li>選定: 全 24 パターンを 1 回の実行で指定すると、4 個の VM 名ごとに 6 個のバックアップから、最も新しいもの (各 VM の「3.」の
+  wbadmin のバックアップ) が選ばれること。また、サンプルのコピーを加工して、最新のバックアップの仮想ディスクを消した場合 (次点を選び
+  【重要】の警告、復元も成功)、すべてのバックアップが復元できない場合、構成ファイルの更新日時が未来・過去の場合、wbadmin の
+  ディレクトリ名を変えた場合、日時の無いバックアップ、まったく同じ日時の複製の場合の選定と表示を確認しました (英語表示を含む)。</li>
+<li>ログの保存先: 実行可能ファイルのディレクトリ・カレントディレクトリ・ホームディレクトリを書き込めなくした 8 通り (すべて書き込め
+  ない場合、カレントディレクトリや実行可能ファイルが src_dir の中にある場合 (src_dir に何も書かないこと) を含む) で、保存先と理由の
+  表示を確認しました。</li>
+<li>事前検査の問題: 読み取れないディレクトリと壊れた構成ファイルを含むコピーで、2 件 (入出力エラー・論理エラー) が事前検査の後と
+  全体の終了時に表示され、ログにも書かれること、他の VM の復元は行われること、dst_dir を作成できずに終了する場合も再掲される
+  ことを確認しました。</li>
+<li>既存の検証 (全 OS 指定の構文検査、チェックポイントのある全 VM のモックの 38 通りの実行、英語環境、オプションを指定した
+  復元準備、統合した差分ディスクの構造、wbadmin と Export-VM の出力の比較): v1.05 と同じ結果でした。</li>
+</ul>
+<blockquote>
+<p>生成したコマンド列を実際の Hyper-V ホストで実行する検証は、開発環境に Hyper-V が無いため行っていません
+(モックは実際の Hyper-V の動作をすべて再現するものではありません)。初めて使う際は、まず検証用の環境で手順を確認することをお勧めします。</p>
+</blockquote>
+<p><a id="faq"></a></p>
+<h2 id="19">19. よくある質問・トラブルシューティング</h2>
+<p><strong>Q. Linux で <code>--target_os</code> を付けずに実行するとエラーになります。</strong>
+A. Windows 以外では復元作業を行う Hyper-V ホストの OS を判断できないため、必ず指定してください。</p>
+<p><strong>Q. 同じ VM 名のバックアップが複数あります。</strong>
+A. v1.06 からは、同じ VM 名のバックアップのうち、バックアップ実行日時が最も新しく、復元できるもの 1 個だけを復元します
+(<a href="#selection">5.4</a>)。選ばれなかったものは「復元の対象外」に表示されます。古い時点のものを復元したい場合は、そのバックアップの
+ディレクトリだけを <code>src_dir</code> に指定してください (v1.05 までは、すべてを <code>&lt;VM名&gt;(2)</code>、<code>&lt;VM名&gt;(3)</code> ... に復元していました)。
+出力先に同じ名前のディレクトリ (前回の復元の結果など) が既にある場合は、従来どおり <code>&lt;VM名&gt;(2)</code> などに出力し、作られる VM の名前も
+その名前になります。</p>
+<p><strong>Q. 【重要】の警告が表示されました。</strong>
+A. 同じ VM 名のバックアップのうち最新のものが復元できないため、より古いものを復元の対象にしたこと (または、どれも復元できないこと) を
+示します。この場合に復元されるのは <strong>最新ではない時点の状態</strong> です。「同じ VM 名のバックアップの選定」の表示で、最新のものの
+「復元できない理由」を確認してください。原因 (足りないファイル、読み取りエラー等) を取り除けるなら、取り除いてから実行し直すと、
+最新のものが選ばれます。</p>
+<p><strong>Q. バックアップ日時が実際と違って表示されます。または「不明」と表示されます。</strong>
+A. 日時の根拠は表示に示しています (<a href="#selection">5.4</a>)。Export-VM の結果は構成ファイルの最終更新日時を使うため、更新日時を保たずに
+コピーした場合はコピーした日時になります。日時を特定できない場合や、根拠の日時がバックアップの中の記録と矛盾する場合は、
+「日時の注意」を表示し、バックアップの中の記録の日時を順位付けに使います。</p>
+<p><strong>Q. 稼働中の VM の wbadmin のバックアップで「仮想ディスクが復元元に見つかりません」と表示され、復元可能と判定されません。</strong>
+A. v1.05 以前の不具合です。v1.06 で修正しました (<a href="#autorecovery">7.4</a>)。Hyper-V が自動回復で改名して保存したファイル
+(<code>…-AutoRecovery.avhdx</code>) を、<code>*_Components.xml</code> の記録で元の名前に対応づけて読み取ります。v1.06 でもこの表示が出る場合は、
+「事前検査 (走査・解析) で検出した問題」に、<code>*_Components.xml</code> を読めない等の問題が表示されていないか確認してください。</p>
+<p><strong>Q. 「事前検査 (走査・解析) で検出した問題」に IO エラーが表示されます。</strong>
+A. 表示された場所 (ディレクトリやファイル) を読み取れなかったことを示します。そのディレクトリの中のバックアップは検出されていない
+可能性があります。アクセス権限、ネットワーク、ファイルサーバーの状態を確認してください。ネットワーク共有では、一部のディレクトリだけが
+入出力エラーで列挙できないことがあります。必要なバックアップがその中にある場合は、原因を取り除いてから実行し直してください。</p>
+<p><strong>Q. ログファイルが見つかりません。</strong>
+A. v1.06 からは、本ツールの実行可能ファイルがあるディレクトリの <code>DnHyperVRestoreTool-Logs</code> に保存します (書き込めない場合は
+カレントディレクトリ、ホームディレクトリの順。<a href="#log">16 章</a>)。起動直後の「ログの保存先」と、終了時の「ログを … に保存しました。」の
+表示で場所を確認できます。</p>
+<p><strong>Q. 「同じ名前の VM が既に存在します」という警告が出ます。</strong>
+A. 復元先のホストに同名の VM があります。続行すると同名の VM が 2 つになります。必要に応じて既存の VM の名前を変えてください。</p>
+<p><strong>Q. 仮想スイッチへの接続でエラーになります。</strong>
+A. 同名の仮想スイッチがありません。<code>New-VMSwitch</code> 等で作成してから <code>Connect-VMNetworkAdapter</code> の行を実行し直してください。
+復元先のホストの既存の仮想スイッチ (別の名前) に接続したい場合は、<code>--nwreplace</code> で名前を読み替えて復元準備をやり直すこともできます (<a href="#nwreplace">5.1</a>)。</p>
+<p><strong>Q. <code>--include</code> で VM 名を指定したのに、「一致する VM バックアップはありません」と表示され、対象が 0 個になります。</strong>
+A. VM 名に空白があると、空白で区切られた別々の名前として扱われます。名前を <code>'...'</code> で囲み、値全体を <code>"</code> で囲んでください
+(例: <code>--include:"'My VM 1'"</code>)。または空白の位置に <code>?</code> を使います (例: <code>--include:My?VM?1</code>)。照合するのはバックアップデータ上の
+VM 名で、ディレクトリ名ではありません。起動時の「復元の対象に含める VM」の表示で、どう解釈されたかを確認できます (<a href="#quoting">5.3</a>)。</p>
+<p><strong>Q. <code>--nwreplace</code> で「書式を解釈できません」という致命的エラーになります。</strong>
+A. 表示された理由 (どの項目に <code>=</code> が無いか等) と「指定された値」を確認してください。空白を含むスイッチ名は <code>'...'</code> で囲み、
+値全体を <code>"</code> で囲みます (例: <code>--nwreplace:"'Old Switch'='New Switch'"</code>)。PowerShell では <code>;</code> を含む値を必ず引用符で囲んでください。</p>
+<p><strong>Q. v1.00 で生成したコマンドの (14) で、<code>Restore-VMSnapshot</code> が「パラメーター 'VMSnapshot' で必要とされる型 'Microsoft.HyperV.PowerShell.VMSnapshot' に 'System.Object[]' を変換できません」というエラーになりました。</strong>
+A. v1.00 の不具合です。同じ名前のチェックポイントが 2 個以上ある (チェックポイントを作成する行が 2 回実行された場合など) と、
+名前で探したチェックポイントが複数見つかり、このエラーになります。このエラーの後も続けて実行すると、以降のチェックポイントが
+元と違う位置 (親) に作られるため、その VM のチェックポイントの木は元と一致していない可能性があります
+(Hyper-V 上のチェックポイントの親子関係が、ディスクファイルの親子関係と食い違った状態になります)。
+その VM ではチェックポイントの削除などの操作を行わずに、v1.01 以降 (本バージョンを含む) でやり直してください。</p>
+<ol>
+<li>v1.00 で作成した VM を <code>Remove-VM</code> で削除します (VM が起動中なら先に停止します)。</li>
+<li>v1.01 以降 (本バージョンを含む) で、元のバックアップから復元準備を実行し直します。</li>
+<li>新しく出力された RestoreCommand テキストの手順で VM を作成します。</li>
+</ol>
+<p>v1.00 の復元先ディレクトリ (<code>&lt;VM名&gt;(2)</code> など) のファイルは、新しい VM では使いません。不要であれば、手順 1 で VM を削除した後に、
+ディレクトリごと削除してかまいません。</p>
+<p><a id="faq-merge-pending"></a>
+<strong>Q. (14) で「ディスクを変更できません。ディスク結合が保留中です。ディスクを '...avhdx' に変更できません」というエラーになり、以降の行も「チェックポイント 1 がまだ作成されていません」等のエラーになって、チェックポイントが作成されませんでした。</strong>
+A. v1.02 以前の不具合です (v1.03 で修正)。v1.02 以前は、(7) で現在の状態のディスク (差分ディスク <code>.avhdx</code>) をチェックポイントが
+1 つも無い VM に接続していました。この状態から、Hyper-V がそのディスクの結合 (マージ) を保留し、(14) の最初のディスクの差し替えを
+拒否する場合があります (wbadmin のバックアップの、回復チェックポイントの名残の差分ディスクがある VM で発生しました)。
+Hyper-V が復元したディスクの内容を変更している可能性もあるため、次の手順でやり直してください。</p>
+<ol>
+<li>エラーになった VM を <code>Remove-VM</code> で削除します (VM が起動中なら先に停止します)。</li>
+<li>その VM の復元先ディレクトリ (<code>&lt;VM名&gt;(2)</code> など) のファイルを、ディレクトリごとすべて削除します (再利用しないでください)。</li>
+<li>v1.03 以降で、元のバックアップから復元準備を実行し直し、新しく出力された RestoreCommand テキストの手順で VM を作成します。
+   <strong>(14) が最後まで完了するまで、VM を起動しないでください</strong>。</li>
+</ol>
+<p>v1.03 以降でも同じエラーになった場合は、同様にやり直す前に、イベント ビューアーの
+「アプリケーションとサービス ログ &gt; Microsoft &gt; Windows &gt; Hyper-V-VMMS &gt; Admin」に記録された原因を確認してください。</p>
+<p><a id="faq-list"></a>
+<strong>Q. (14) で「チェックポイント N (...) の作成を中止しました: チェックポイント M へ戻れませんでした: チェックポイント M がこの VM に見つかりません。」というエラーになり、以降のチェックポイントが作成されず、最後の確認が <code>NG</code> になりました (最後に表示したチェックポイントの一覧には、チェックポイント M が表示されています)。</strong>
+A. v1.01〜v1.04 の不具合です (v1.05 で修正)。チェックポイントを作成した直後に読み取ったチェックポイントの一覧で、作成済みの
+チェックポイント M が一時的に見つからず、コマンド列が戻る操作を行わずに中止していました。この VM のチェックポイントの木は
+途中までしか作られていません。次の手順でやり直してください。</p>
+<ol>
+<li>エラーになった VM を <code>Remove-VM</code> で削除します (VM が起動中なら先に停止します)。</li>
+<li>その VM の復元先ディレクトリ (<code>&lt;VM名&gt;(5)</code> など) のファイルを、ディレクトリごとすべて削除します。</li>
+<li>v1.05 以降で、元のバックアップから復元準備を実行し直し、新しく出力された RestoreCommand テキストの手順で VM を作成します。
+   <strong>(14) が最後まで完了し、<code>Test-RestoreCheckpointTree</code> が <code>OK: ...</code> と表示するまで、VM を起動しないでください</strong>。</li>
+</ol>
+<p><a id="faq-position"></a>
+<strong>Q. (14) で「チェックポイント N (...) へ戻しました。」の直後に「…の作成を中止しました: チェックポイント N へ戻った後も、VM の位置が想定と異なります。」というエラーになり、以降のチェックポイントや現在の状態が再現されず、最後の確認が <code>NG</code> になりました。</strong>
+A. v1.01〜v1.03 の不具合です (v1.04 で修正)。チェックポイントへ戻る操作そのものは成功していますが、その直後に <code>Get-VM</code> で
+読み取った VM の位置がまだ新しい位置になっておらず、コマンド列が失敗と判断していました。この VM のチェックポイントの木は
+途中までしか作られておらず、現在の状態のディスクも接続されていません。次の手順でやり直してください。</p>
+<ol>
+<li>エラーになった VM を <code>Remove-VM</code> で削除します (VM が起動中なら先に停止します)。</li>
+<li>その VM の復元先ディレクトリ (<code>&lt;VM名&gt;(3)</code> など) のファイルを、ディレクトリごとすべて削除します。</li>
+<li>v1.05 以降で、元のバックアップから復元準備を実行し直し、新しく出力された RestoreCommand テキストの手順で VM を作成します
+   (v1.04 でもこのエラーは起きませんが、<a href="#faq-list">上記</a>の問題があるため、v1.05 以降をお勧めします)。
+   <strong>(14) が最後まで完了し、<code>Test-RestoreCheckpointTree</code> が <code>OK: ...</code> と表示するまで、VM を起動しないでください</strong>。</li>
+</ol>
+<p><strong>Q. (14) で「(参考: Get-VM の表示が新しい位置になるまで約 N 秒かかりました)」や「(参考: Get-VM の表示 (ParentSnapshotId) は 30 秒待っても新しい位置になりませんでしたが、WMI で新しい位置を確認しました)」と表示されます。</strong>
+A. 異常ではありません (v1.04)。チェックポイントへ戻った後、Hyper-V の <code>Get-VM</code> の表示が新しい位置になるまで待った結果の参考情報です
+(戻る操作自体は成功しています)。「(参考: Get-VM の表示が戻る前から同じ位置だったため、ディスクの表示が新しくなるまで約 N 秒待ちました)」
+((14) の再実行などで、既にいる位置へ戻った場合) も同様です。「(参考: Get-VM の表示 (ParentSnapshotId) は 30 秒待っても新しい位置に
+なりませんでした。戻る操作自体はエラーなく完了しています)」や「(参考: Get-VM の表示が戻る前から同じ位置だったため、ディスクの表示が
+新しくなるまで待ちましたが、30 秒待っても変わりませんでした。戻る操作自体はエラーなく完了しています)」と表示された場合も、
+そのまま続けてかまいません。最後の <code>Test-RestoreCheckpointTree</code> が <code>OK: ...</code> と表示すれば
+問題ありません。最後の確認で「現在の状態の派生元が、想定のチェックポイント N であることを確認できません」という警告が表示された場合は
+(<code>Get-VM</code> の表示でも WMI でも、派生元を確認できなかったことを示します)、Hyper-V マネージャーでその VM のチェックポイントの一覧を開き、
+「現在」がチェックポイント N の下にあることを確認してください。下にあり、ほかに警告が無ければ、木構造・各チェックポイントのディスク・
+現在の状態のディスクは想定どおりです。</p>
+<p><strong>Q. (14) で「参考: Get-VMSnapshot の一覧に、VM のチェックポイントがすべて表示されるまで約 N 秒待ちました。」や「(参考: 作成したチェックポイントが Get-VMSnapshot の一覧に表示されるまで約 N 秒待ちました)」と表示されます。</strong>
+A. 異常ではありません (v1.05)。チェックポイントの一覧の表示が揃うまで待った結果の参考情報です。
+「(参考: Get-VMSnapshot の親の表示が正しくなるまで約 N 秒待ちました)」
+「(参考: Get-VMSnapshot では 30 秒待っても親が表示されなかったため、WMI で親を確認しました)」
+「参考: Get-VMSnapshot の一覧が想定どおりになるまで約 N 秒待ちました。」
+「参考: N 個のチェックポイントの親は、Get-VMSnapshot に表示されないため、WMI で確認しました。」
+も同様です。最後の <code>Test-RestoreCheckpointTree</code> が <code>OK: ...</code> と表示すれば問題ありません。
+「参考: Get-VMSnapshot の一覧には、30 秒待っても、VM のチェックポイントの一部が表示されませんでした。」
+「(参考: Get-VMSnapshot では 30 秒待っても親が表示されず、WMI でも親を確認できませんでした。…)」
+「参考: Get-VMSnapshot の一覧は 30 秒待っても想定どおりになりませんでした (以下は最後に取得した一覧で確認します)。」
+は、待っても表示が揃わなかったことを示す参考情報です。そのまま続けてかまいません (続けられない場合は、その行が何も変更せずに
+エラーで中止します)。最後の <code>Test-RestoreCheckpointTree</code> の結果を確認してください。</p>
+<ul>
+<li>「…を作成しましたが、30 秒待っても Get-VMSnapshot の一覧で特定できませんでした。」のエラーになった場合は、しばらく待ってから
+  (14) を最初からもう一度実行してください (作成済みのチェックポイントは作り直しません)。</li>
+<li>「…と同じ名前のチェックポイントが WMI では見つかりますが、30 秒待っても Get-VMSnapshot の一覧に表示されないため、作成しませんでした」
+  のエラーの場合は、しばらく待ってから、その行をもう一度実行してください。</li>
+<li>最後の確認で「チェックポイント N (...) の親を確認できません (Get-VMSnapshot に親が表示されず、WMI でも確認できませんでした)。」と
+  表示された場合は、Hyper-V マネージャーでその VM のチェックポイントの一覧を開き、チェックポイント N が想定の親の下にあることを
+  確認してください。</li>
+</ul>
+<p><strong>Q. (14) の途中でエラーになりました。</strong>
+A. 原因を取り除いてから、(14) を最初からもう一度実行してください。作成済みのチェックポイントは作り直さずに、足りないものを
+正しい位置に作成します (<a href="#snapshot-retry">12.3</a>)。各行は、記録した位置が必要な親でなければ (不明を含む) 先に親へ戻るため、
+誤った位置にチェックポイントが作られることはありません。「VM が停止していません」と表示された場合は、<code>Stop-VM -VM $vm</code> で停止してから実行し直します。</p>
+<p><strong>Q. (14) を実行すると「既に作成済みのため、作り直しません」という警告や、「いったん VM から外しました」という表示が出ます。</strong>
+A. (14) やその一部を再実行した場合の正常な表示です (外したディスクのファイルは削除されず、後の行で接続し直されます)。
+最後の <code>Test-RestoreCheckpointTree</code> が <code>OK: ...</code> と表示すれば問題ありません。</p>
+<p><strong>Q. 復元可能と判定されない VM があります。</strong>
+A. 解析結果の「致命的な問題」に理由 (親ディスクが見つからない、識別子が一致しない等) が表示されます。足りないファイルを含む
+ディレクトリを <code>src_dir</code> に追加して再実行してください。</p>
+<p><a id="source"></a></p>
+<h2 id="20">20. ソースコードの構成</h2>
+<table>
+<thead>
+<tr>
+<th>ディレクトリ</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>src/DnHyperVRestoreTool/Program.cs</code></td>
+<td>エントリポイント、引数解析、全体の流れ</td>
+</tr>
+<tr>
+<td><code>src/DnHyperVRestoreTool/Common/</code></td>
+<td>アプリ情報、ログ (保存先の決定を含む)、進捗表示、バイナリ操作、言語切り替え、名前の照合 (ワイルドカード、<code>--nwreplace</code> / <code>--include</code> / <code>--exclude</code> の解釈)、事前検査で検出した問題の記録と報告 (<code>ScanIssues.cs</code>、v1.06)</td>
+</tr>
+<tr>
+<td><code>src/DnHyperVRestoreTool/IO/</code></td>
+<td>読み取り専用のランダムアクセス (ファイル / 部分範囲)</td>
+</tr>
+<tr>
+<td><code>src/DnHyperVRestoreTool/Disk/</code></td>
+<td>VHD / VHDX の読み取り、差分チェーン、VHDX の書き出し、コピー・統合と検証、差分ディスクへの子の層の統合 (<code>VhdxFold.cs</code>、v1.03)</td>
+</tr>
+<tr>
+<td><code>src/DnHyperVRestoreTool/Fs/</code></td>
+<td>パーティション (MBR / GPT)、読み取り専用 NTFS</td>
+</tr>
+<tr>
+<td><code>src/DnHyperVRestoreTool/Config/</code></td>
+<td>構成ファイル (XML / VMCX)、VMGS、UEFI 変数、VM 構成モデル</td>
+</tr>
+<tr>
+<td><code>src/DnHyperVRestoreTool/Backup/</code></td>
+<td>走査、Export-VM / wbadmin の検出 (<code>*_Components.xml</code> の改名の記録を含む)、VM バックアップの解析、ディスク情報、バックアップ実行日時と同じ VM 名のバックアップの選定 (<code>BackupSelection.cs</code>、v1.06)</td>
+</tr>
+<tr>
+<td><code>src/DnHyperVRestoreTool/Restore/</code></td>
+<td>復元処理、コマンド列生成、RestoreCommand テキスト、OS・構成バージョン対応</td>
+</tr>
+<tr>
+<td><code>src/DnHyperVRestoreTool_NetFx45/</code></td>
+<td>(a) .NET Framework 4.5 用プロジェクトとソリューション</td>
+</tr>
+<tr>
+<td><code>src/DnHyperVRestoreTool_Net/</code></td>
+<td>(b) 最新 .NET 用プロジェクトとソリューション</td>
+</tr>
+</tbody>
+</table>
+<p><a id="package"></a></p>
+<h2 id="21">21. 配布物の構成</h2>
+<table>
+<thead>
+<tr>
+<th>パス</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>README.html</code> / <code>README.md</code></td>
+<td>本マニュアル (同じ内容)</td>
+</tr>
+<tr>
+<td><code>HISTORY.txt</code></td>
+<td>開発履歴</td>
+</tr>
+<tr>
+<td><code>files.txt</code></td>
+<td>配布物内のファイルの一覧と説明</td>
+</tr>
+<tr>
+<td><code>src/</code></td>
+<td>ソースコード</td>
+</tr>
+<tr>
+<td><code>internal/ai_docs/</code></td>
+<td>開発資料 (設計、仕様、作業履歴。今後の改良のための引き継ぎ資料)</td>
+</tr>
+</tbody>
+</table>
+<p><a href="#toc">目次へ戻る</a></p>
+</body>
+</html>

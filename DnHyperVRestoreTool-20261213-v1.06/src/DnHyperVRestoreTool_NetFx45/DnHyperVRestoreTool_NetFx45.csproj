@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    DNNT 261212_ANJ2V2 backup hyper-v restore tool DnHyperVRestoreTool の開発 
+    DnHyperVRestoreTool (a) Windows 向け: .NET Framework 4.5 コンソールアプリ用プロジェクト (SDK 形式)。
+    ソースコードは ..\DnHyperVRestoreTool\ 以下を (b) 最新 .NET 版と共有する (実体は同一ファイル)。
+    C# 7.3 / AnyCPU (32 ビット優先なし)。追加ライブラリは使用しない
+    (.NET Framework 4.5 の参照アセンブリは、開発環境に無い場合ビルド時のみ .NET SDK が自動で取得する)。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net45</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <AssemblyName>DnHyperVRestoreTool</AssemblyName>
+    <RootNamespace>DnHyperVRestoreTool</RootNamespace>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <Product>DnHyperVRestoreTool</Product>
+    <Description>Hyper-V VM backup restore preparation tool</Description>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\DnHyperVRestoreTool\**\*.cs" />
+  </ItemGroup>
+
+</Project>

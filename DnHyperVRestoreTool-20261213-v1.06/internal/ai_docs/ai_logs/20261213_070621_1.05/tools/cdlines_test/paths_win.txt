@@ -1,0 +1,13 @@
+E:\Hyper-V\vm bios1 サンプル♪(5)\
+e:\x\
+C:\
+\\server\share\dir\
+D:\a$b\
+D:\a[1]\
+D:\it's\
+D:\a‘b’\
+D:\a“b”\
+D:\a`b\
+D:\a'$b\
+D:\a&b;c{d}%e\
+(null)

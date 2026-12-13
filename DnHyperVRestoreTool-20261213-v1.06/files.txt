@@ -1,0 +1,276 @@
+DnHyperVRestoreTool 配布物内ファイル一覧 (files.txt)
+DNNT 261212_ANJ2V2 / v1.06 (2026/12/13 17:59 JST)
+
+配布物内ルート (この files.txt があるディレクトリ) からの相対パスで、すべてのファイルの場所と内容を記載します。
+ファイルを追加・削除・改名したときは、ここも更新してください。
+
+======================================================================
+1. ルート
+======================================================================
+README.html
+    利用者向けマニュアル (日本語、HTML 版)。README.md から変換した同じ内容。目次から各章へのアンカーリンクあり。
+README.md
+    利用者向けマニュアル (日本語、Markdown 版)。概要、特長、動作環境、ビルド方法、コマンドラインの使い方と実行例、
+    対応形式、処理の流れ、出力物、RestoreCommand テキストの構成、Hyper-V での復元手順、チェックポイントの再現、
+    OS と構成バージョン、制限事項、安全性、ログ、終了コード、動作検証、FAQ、ソースと配布物の構成。
+HISTORY.txt
+    開発履歴。版ごとに、ソフトウェア名・バージョン・日時 (JST)・担当 AI (モデル・バージョン・思考レベル)・
+    サブエージェントの担当内容・新機能・修正した不具合・検証内容を記載。
+files.txt
+    このファイル。
+
+======================================================================
+2. src/ (ソースコード)
+======================================================================
+ソースコードの実体は src/DnHyperVRestoreTool/ の 1 組だけで、2 つのプロジェクトが同じ .cs を参照する (C# 7.3、AnyCPU、標準ライブラリのみ)。
+
+--- プロジェクト・ソリューション ---
+src/DnHyperVRestoreTool_NetFx45/DnHyperVRestoreTool_NetFx45.sln
+    (a) Windows 用 .NET Framework 4.5 版のソリューション (Visual Studio 2026 で開く)。
+src/DnHyperVRestoreTool_NetFx45/DnHyperVRestoreTool_NetFx45.csproj
+    (a) のプロジェクト (SDK 形式、TargetFramework=net45)。..\DnHyperVRestoreTool\**\*.cs をコンパイル。
+src/DnHyperVRestoreTool_NetFx45/App.config
+    (a) の実行時設定 (.NET Framework 4.x ランタイムで実行。4.6.2 以降のランタイムでは 260 文字を超える長いパスを有効化)。
+src/DnHyperVRestoreTool_Net/DnHyperVRestoreTool_Net.sln
+    (b) Linux 等用 最新 .NET 版のソリューション。
+src/DnHyperVRestoreTool_Net/DnHyperVRestoreTool_Net.csproj
+    (b) のプロジェクト (TargetFramework=net11.0、RollForward=Major、InvariantGlobalization)。
+
+--- src/DnHyperVRestoreTool/ (共有ソース) ---
+Program.cs
+    エントリポイント。引数解析 (src_dir の複数指定、dst_dir、--target_os、--restore_snapshot、--nwreplace、--include、--exclude。
+    コマンドプロンプトで '...' が空白で分かれた値はつなげて解釈)、--nwreplace 等の書式の誤りの致命的エラー表示、TARGET_OS の決定
+    (Windows では RtlGetVersion で自動判定)、走査と解析結果の逐次表示、--include / --exclude による対象の絞り込み、VM 名順の一覧と
+    対象外の VM の一覧、置換規則の適用結果と一致しない指定の警告、復元準備の実行、最終サマリ、終了コード。
+    (v1.06) ログの保存先の決定 (src_dir を先に読み、src_dir の中には書かない)、同じ VM 名のバックアップの選定の呼び出しと表示、
+    事前検査で検出した問題の報告と全体の終了時の再掲 (dst_dir を作成できない場合・予期しない例外の場合を含む)、【重要】の警告の再掲。
+
+Common/AppInfo.cs
+    ソフトウェア名・バージョン (1.06)・リリース日時の定数 (AppInfo) と、日本語 / 英語の切替 (Lang.T)。
+Common/BinaryUtil.cs
+    リトルエンディアン整数・GUID の読み書き、CRC32C (Castagnoli) 計算。
+Common/Log.cs
+    画面表示とログファイル (DnHyperVRestoreTool-Log-YYYYMMDD-HHMMSS.MMM.log) へのリアルタイム出力、VM ごとの経過ログの収集、
+    画面だけへの表示 (ScreenOnly。数秒ごとの進捗用)。(v1.06) ログの保存先の決定 (OpenAuto: 実行可能ファイルのディレクトリの
+    DnHyperVRestoreTool-Logs → 実行開始時のカレントディレクトリ → ホームディレクトリの DnHyperVRestoreTool-Logs。実際に書き込めるかで
+    判定) と、保存先・理由・書き込めなかった場所の表示。
+Common/NameRules.cs
+    (v1.02) ワイルドカード (* ?、大文字小文字を区別しない) による名前の照合 (Wildcard)、「,」「;」空白区切りで '...' / "..." の囲みに
+    対応した値の分解 (ListArgument)、仮想スイッチ名の置換規則 --nwreplace の解釈と適用 (SwitchNameRules)、
+    --include / --exclude による VM 名の絞り込み (VmNameFilter)。書式の誤りの詳細メッセージ。
+Common/ProgressReporter.cs
+    全体 / VM / ファイルの 3 階層の進捗を約 3 秒ごとに画面に表示 (MB、%、経過時間、残り時間の見積り)。ログには各ファイルの
+    開始 (0%) と完了 (100%、実際の所要時間と平均速度) だけを記録。所要時間・サイズ表記の補助。
+Common/ScanIssues.cs
+    (v1.06) 事前検査 (走査・解析) で検出した入出力エラー・論理エラーの記録 (内容・検出時の場所・影響、同じものは回数を数える) と、
+    事前検査の後・全体の終了時の一覧の表示 (画面とログ)。
+
+IO/RandomAccess.cs
+    任意位置から読める読み取り専用データ源の共通インターフェース (IRandomAccess) と、ファイル (常に FileAccess.Read)・
+    部分範囲・メモリの実装。
+
+Disk/VirtualDisk.cs
+    仮想ディスク共通インターフェース (IVirtualDiskImage)、形式判定 (VirtualDiskFactory)、差分チェーンの統合読み取り (VirtualDiskChain)。
+Disk/VhdxImage.cs
+    VHDX / AVHDX の読み取り (MS-VHDX 準拠): ヘッダ・リージョン・BAT・セクタビットマップ・メタデータ・親ロケータ、
+    未適用ログの再生 (メモリ上)、CRC32C 検査。
+Disk/VhdImage.cs
+    VHD / AVHD (固定・可変・差分) の読み取り: フッタ・動的ヘッダ・BAT・ビットマップ・親ロケータ。
+Disk/VhdxWriter.cs
+    新しい可変 VHDX をストリーミングで書き出す (統合出力用)。全 0 のブロックは書かない。
+Disk/DiskFileCopier.cs
+    ファイルのコピーと CRC32C 照合、VHDX ログの適用、差分ディスクの親ロケータの書き換え (親の識別子を検証)、
+    差分チェーンの統合 (マージ) と、書き出したファイルの構造・内容の検証。
+Disk/VhdxFold.cs
+    (v1.03) コピーした差分 VHDX に、子の層 (どのチェックポイントからも参照されない中間のディスクと葉) の内容を直接書き込んで
+    1 個の差分ディスクに統合し (ブロック・セクタビットマップの確保、ブロックの状態の設定、ヘッダの更新)、統合後の内容が
+    元の葉と一致することを仮想ディスクの全範囲で検証する。
+
+Fs/PartitionTable.cs
+    仮想ディスク内のパーティション (MBR / GPT / パーティション無し) の判別と一覧。
+Fs/Ntfs.cs
+    読み取り専用の NTFS 実装 (MFT、属性リスト、インデックス、データラン、スパース、LZNT1 圧縮、作成日時の取得)。
+    (v1.06) インデックス・MFT レコードの読み取りの問題の記録。
+
+Config/ConfigNode.cs
+    VM 構成ファイル (旧形式 XML / VMCX) を共通の木構造 (ConfigNode) として読む。
+Config/VmConfig.cs
+    構成の木から VM・チェックポイントの設定 (世代、構成バージョン、メモリ、CPU、ディスク、DVD、NIC、VLAN、
+    統合サービス、起動順序、セキュアブート、自動開始/停止、BIOS UUID 等) を取り出す。デバイス種別 GUID の定義 (HvGuids)。
+    (v1.06) VM の最後の状態変化・起動・停止の日時 (バックアップ実行日時の照合用)。
+Config/UefiNvram.cs
+    第 2 世代 VM の UEFI 変数 (BootOrder / Boot####) を XML の NVRAM または VMGS ファイルから読み、起動デバイスを特定する。
+Config/MiniJson.cs
+    最小限の JSON パーサ (VMGS 内の NVRAM JSON 用。.NET Framework 4.5 に System.Text.Json が無いため)。
+
+Backup/BackupScanner.cs
+    src_dir の再帰走査と、Export-VM 出力・wbadmin バックアップ (WindowsImageBackup) の検出。wbadmin の XML の解析
+    (文字コード判定 DecodeText)、外側 VHDX → パーティション → NTFS の展開。(v1.06) *_Components.xml の Hyper-V の VSS ライターの
+    BACKUP_METADATA (hot_backup・consistent_image_in_snapshot・自動回復で改名されたファイル renamed_files) の読み取り、
+    バックアップ実行日時の材料 (ディレクトリ名・ファイルの更新日時) の収集、走査中の問題の記録。
+Backup/BackupSelection.cs
+    (v1.06) バックアップ実行日時の判定 (BackupTimeInfo: wbadmin のディレクトリ名 / Export-VM の構成ファイルの更新日時と、バックアップ内の
+    記録・中のファイルの更新日時・未来の日時の照合) と、同じ VM 名のバックアップから復元できる最新のものを 1 個選ぶ処理 (BackupSelector)、
+    選定の表示と【重要】の警告。
+Backup/SourceFileSystem.cs
+    復元元ファイルの置き場所の抽象化 (通常のディレクトリ / 仮想ディスク内の NTFS)。(v1.06) 列挙・ファイル情報の取得の失敗の記録。
+Backup/VmBackup.cs
+    検出した VM バックアップ 1 個の解析: 構成とチェックポイントの木 (バックアップ時の一時チェックポイントの除外、
+    作成日時の補完)、ディスクの差分チェーンの解決と識別子の検証、復元可否と必要容量の判定、解析結果の表示
+    (--nwreplace 指定時は置き換え後のスイッチ名も表示)。(v1.06) 自動回復で改名されたファイルの対応表と、ディスクを探すときの候補、
+    元の名前の表示と注記、バックアップ日時と日時の注意の表示、解析中の問題の記録。
+Backup/DiskImageInfo.cs
+    仮想ディスクファイル 1 個のメタデータ (形式・サイズ・識別子・親の候補・割当量や統合後容量の見積り)。(v1.06) 改名前の名前
+    (RenamedFrom) と復元先のファイル名 (OutputName)。
+
+Restore/RestoreEngine.cs
+    VM 1 個の復元準備: 出力先 <VM名>(N) の決定、ディスクの統合またはコピー、検証、RestoreCommand テキストの出力、
+    致命的エラー時の中断と書きかけファイルの削除、VM ごとの所要時間の記録、仮想スイッチ名の置換規則の受け渡しとログへの記録。
+    (v1.06) 自動回復で改名されたファイルを元の名前で書き出す。
+Restore/ScriptBuilder.cs
+    RestoreCommand テキストの「3. 復元作業のコマンド列」((1)〜(14)) を生成。冒頭の手順 ((1) cmd、(2) powershell、(3) ドライブの
+    切り替えと cd。v1.05 で順序を変更し、(3) の行は CdLines で生成)、OS ごとのパラメーター選択、
+    PowerShell の引用符エスケープ、(5) の接続先の仮想スイッチ名の読み替え (--nwreplace)、チェックポイントの木の再作成手順 ((14): 番号で管理する補助関数 New-RestoreCheckpoint /
+    Set-RestoreCurrentState / Test-RestoreCheckpointTree (内部で Enter-RestorePosition / Restore-RestoreCheckpoint /
+    Wait-RestorePosition / Test-RestorePositionWmi、v1.05 から Get-RestoreSnapshotList / Find-RestoreSnapshot /
+    Get-RestoreSnapshotWmi / Test-RestoreSnapshotParentWmi を使う) を使う。各行は必要な親のチェックポイントへ自分で戻ってから作成し、
+    再実行しても重複せず、途中で失敗しても再実行で完成する。v1.04 から、VM の位置は Get-VM の表示ではなく (14) の中で記録した
+    位置で判断し、作成したチェックポイントの親を確認し、戻った後は Get-VM の表示の更新を最大 30 秒待つ。既にいる位置へ戻る場合は
+    ディスクの表示の更新を最大 30 秒待つ。v1.05 から、チェックポイントの一覧 (Get-VMSnapshot) は揃うまで最大 30 秒待って読み、
+    作成したチェックポイントは作成前の一覧に無かった同じ名前のものとして一覧から特定する)。(v1.06) コメントの中のディスクの名前に
+    復元先のファイル名 (自動回復で改名されたものは元の名前) を使う。
+Restore/RestoreReport.cs
+    RestoreCommand_(VM名).txt / _ERROR.txt の書き出し (UTF-8 BOM、CRLF): 概要 (--nwreplace 指定時は置換の内容を含む)・経過ログ・コマンド列。
+Restore/HyperVVersions.cs
+    復元先 OS (TargetOs) と Hyper-V 構成バージョンの対応表、構成バージョンの選択、機能ごとの対応可否、
+    セキュアブートのテンプレート。
+Restore/WindowsVersion.cs
+    実行中の Windows のバージョン取得 (ntdll の RtlGetVersion) と TARGET_OS への対応付け、Windows かどうかの判定。
+
+======================================================================
+3. internal/ai_docs/ (開発資料: AI・人間向け)
+======================================================================
+internal/ai_docs/README.md
+    開発資料の索引 (各ディレクトリ・ファイルの概要と性質)。
+internal/ai_docs/ai_specs/design_spec.md
+    設計仕様 (基本方針、レイヤー構成、出力の命名規則、ディスク取り出し・親ロケータ書き換え・BAT 状態の規則、
+    チェックポイント再現手順 (v1.03: ディスク結合の保留への対策、v1.04: VM の位置の判断、v1.05: チェックポイントの一覧の扱い)、
+    RestoreCommand の形式 (v1.05: 冒頭の手順の順序と (3) の行の形)、コマンドラインのオプションの規則、
+    現在の状態のディスクの統合 (v1.03)、wbadmin の自動回復で改名されたファイル・同じ VM 名のバックアップの選定・事前検査の問題の報告 (v1.06)、
+    OS と構成バージョン、ログ (v1.06: 保存先)・終了コード、コーディング規約、既知の制限)。
+internal/ai_docs/ai_specs/format_analysis.md
+    実データの形式解析結果 (XML / VMCX 構成、デバイス GUID、NIC の VLAN 等の構造、UEFI 起動順序と VMGS、VHDX、
+    wbadmin バックアップの構造 (v1.06: Components.xml の Hyper-V の VSS ライターの BACKUP_METADATA と、稼働中のバックアップの自動回復による
+    改名)、公開資料の調査結果)。
+internal/ai_docs/ai_memo/20261212_142140_261212-142140_v1.00_handover.md
+    v1.00 の引き継ぎメモ (読む順番、コードの入口、落とし穴、再検証のやり方、未完了・改良候補、約束事)。
+internal/ai_docs/ai_memo/20261212_204303_261212-204303_v1.01_handover.md
+    v1.01 の引き継ぎメモ (実機の報告から判明した落とし穴、(14) のコードの入口、モックによる再検証のやり方とその限界、改良候補)。
+internal/ai_docs/ai_memo/20261212_233100_261212-233100_v1.02_handover.md
+    v1.02 の引き継ぎメモ (新しいオプションのコードの入口、引用符とシェルの落とし穴、照合の規則の決定事項、再検証のやり方、改良候補)。
+internal/ai_docs/ai_memo/20261213_025939_261213-025939_v1.03_handover.md
+    v1.03 の引き継ぎメモ (「ディスク結合が保留中」の不具合から分かった落とし穴、統合のコードの入口と決定事項、再検証のやり方、改良候補)。
+internal/ai_docs/ai_memo/20261213_051509_261213-051509_v1.04_handover.md
+    v1.04 の引き継ぎメモ (チェックポイントへ戻った直後の Get-VM の位置の表示の不具合から分かった落とし穴 (既にいる位置へ戻る場合、
+    モックのシナリオの前提の崩れを含む)、(14) のコードの入口と決定事項、モックの表示の遅れの規則による再検証のやり方、改良候補)。
+internal/ai_docs/ai_memo/20261213_075547_261213-075547_v1.05_handover.md
+    v1.05 の引き継ぎメモ (チェックポイントを作成した直後の Get-VMSnapshot の一覧の不具合から分かった落とし穴 ((14) の開始時は記録が
+    空で乱れを検出できないこと、作成したチェックポイントを名前が一致しないもので代用しないこと、PowerShell のメソッドの引数の「,」を
+    含む)、冒頭の手順 (3) の行の生成、(14) のコードの入口と
+    決定事項、モックの一覧の乱れの規則と (3) の行の試験による再検証のやり方、改良候補)。
+internal/ai_docs/ai_memo/20261213_180806_261213-180806_v1.06_handover.md
+    v1.06 の引き継ぎメモ (稼働中の VM の wbadmin のバックアップで自動回復により改名された仮想ディスクの不具合から分かった落とし穴、
+    改名の対応・同じ VM 名の選定・事前検査の問題の報告・ログの保存先のコードの入口と決定事項、再検証のやり方 (バックアップごとの
+    回帰、合成テスト)、改良候補)。
+internal/ai_docs/ai_logs/20261212_121348_1.00/01_worklog.md
+    v1.00 の作業履歴 (時刻つき)。
+internal/ai_docs/ai_logs/20261212_121348_1.00/02_verification.md
+    v1.00 の検証方法と結果 (全 24 パターン × 2 方式、異常系、構文検査)。
+internal/ai_docs/ai_logs/20261212_121348_1.00/tools/vhdxtool.py
+    検証用に本体と独立に実装した VHDX リーダー (Python 3、読み取り専用。info / chain / cmp / export / layercmp)。
+    本体のビルドには不要。
+internal/ai_docs/ai_logs/20261212_195527_1.01/01_worklog.md
+    v1.01 の作業履歴 (時刻つき)。報告された不具合の原因究明、修正と改善、検証、文書。
+internal/ai_docs/ai_logs/20261212_195527_1.01/02_verification.md
+    v1.01 の検証方法と結果 (Hyper-V モックによる (14) の検証、v1.00 のエラーの再現、全 24 パターン × 2 方式の回帰、構文検査、ログ)。
+internal/ai_docs/ai_logs/20261212_195527_1.01/tools/hvmock.ps1
+    検証用の Hyper-V コマンドレットのモック (PowerShell 7)。RestoreCommand テキストの (4)〜(14) をシナリオ別に実行し、結果を JSON に出力。
+    本体のビルドには不要。
+internal/ai_docs/ai_logs/20261212_195527_1.01/tools/check_mock.py
+    モックの結果を、テキストの経過ログに記録された元のチェックポイントの木と照合する (Python 3)。本体のビルドには不要。
+internal/ai_docs/ai_logs/20261212_230918_1.02/01_worklog.md
+    v1.02 の作業履歴 (時刻つき)。新しいオプションの設計、実装、検証、文書。
+internal/ai_docs/ai_logs/20261212_230918_1.02/02_verification.md
+    v1.02 の検証方法と結果 (オプションの解釈 44 通り、オプションを指定した復元準備、全 24 パターン × 2 方式の回帰、モックによる (14) の再検証、
+    全 OS 指定の構文検査、英語環境)。
+internal/ai_docs/ai_logs/20261213_012524_1.03/01_worklog.md
+    v1.03 の作業履歴 (時刻つき)。報告されたエラーの原因の調査、修正の方針と実装、検証、文書、サブエージェントの使用記録。
+internal/ai_docs/ai_logs/20261213_012524_1.03/02_verification.md
+    v1.03 の検証方法と結果 (モックによる報告の不具合の再現と修正の確認、データのある層の統合の検証、全 24 パターン × 2 方式の回帰、
+    v1.02 との比較、全 VM × 9 シナリオのモック、全 OS 指定、英語環境、wbadmin と Export-VM の出力の比較)。
+internal/ai_docs/ai_logs/20261213_012524_1.03/tools/hvmock.ps1
+    v1.01 の Hyper-V モックに、ディスク結合の保留の規則 (-MergeRule、シナリオ mergerule) を加えたもの (PowerShell 7)。本体のビルドには不要。
+internal/ai_docs/ai_logs/20261213_012524_1.03/tools/check_mock.py
+    v1.01 の照合スクリプトに、統合後の現在の状態のディスクの扱い、mergerule、結合の保留の検出、--show を加えたもの (Python 3)。
+    本体のビルドには不要。
+internal/ai_docs/ai_logs/20261213_012524_1.03/tools/mkdiff.py
+    MS-VHDX に従って差分 VHDX を独立に作成するスクリプト (統合の検証用のデータのある層を作る。Python 3)。本体のビルドには不要。
+internal/ai_docs/ai_logs/20261213_012524_1.03/tools/vhdxcheck.py
+    VHDX の構造の不変条件を独立に確認するスクリプト (Python 3、読み取り専用)。本体のビルドには不要。
+internal/ai_docs/ai_logs/20261213_012524_1.03/tools/synth_spec.py
+    統合の検証に使ったテスト用の層 (論理セクタ 512 バイトのディスク用) の内容を決めるスクリプト (Python 3)。本体のビルドには不要。
+internal/ai_docs/ai_logs/20261213_012524_1.03/tools/synth_spec_d.py
+    同上 (論理セクタ 4096 バイト・63 TB のディスク用)。本体のビルドには不要。
+internal/ai_docs/ai_logs/20261213_043407_1.04/01_worklog.md
+    v1.04 の作業履歴 (時刻つき)。報告されたエラーの読み取りと原因の究明、修正の方針と実装、モックの拡張と報告の現象の再現、
+    最初の確定候補の全数検証で見つかった弱点の修正と確定、検証、文書、サブエージェントの使用記録。
+internal/ai_docs/ai_logs/20261213_043407_1.04/02_verification.md
+    v1.04 の検証方法と結果 (モックの表示の遅れの規則による報告の不具合の再現と修正の確認、最初の確定候補の検証で見つかった問題と
+    確定前の確認、全 24 パターン × 2 方式の回帰、全 VM × 20 通りのモック、全 OS 指定、英語環境、オプションを指定した復元準備、
+    v1.03 との比較)。
+internal/ai_docs/ai_logs/20261213_043407_1.04/tools/hvmock.ps1
+    v1.03 の Hyper-V モックに、表示の遅れの規則 (-StaleReads / -StaleValue / -StaleDrives / -NoWmi) と、Start-Sleep・Get-WmiObject の
+    モックを加えたもの (PowerShell 7)。failrestore の失敗の注入は 1 回目の実行の中だけ。本体のビルドには不要。
+internal/ai_docs/ai_logs/20261213_043407_1.04/tools/check_mock.py
+    v1.03 の照合スクリプトに、表示の遅れの規則の下での判定 (再実行時の戻る回数、WMI も使えない場合の最後の確認の扱い、1 回目に
+    戻る操作の無い木の failrestore の扱い) と、規則・待ち時間・WMI の回数の表示を加えたもの (Python 3)。本体のビルドには不要。
+internal/ai_docs/ai_logs/20261213_070621_1.05/01_worklog.md
+    v1.05 の作業履歴 (時刻つき)。報告されたエラーの読み取り、原因の究明とモックによる再現、修正の方針と実装、報告の VM での確認と
+    見つかった問題の修正、冒頭の手順の試験、最初の確定と全数検証、コードの見直しによる確定し直し、確定版の全数検証、文書。
+internal/ai_docs/ai_logs/20261213_070621_1.05/02_verification.md
+    v1.05 の検証方法と結果 (モックの一覧の乱れの規則による報告の不具合の再現と修正の確認、(3) の行の試験、全 24 パターン × 2 方式の
+    回帰、全 VM × 38 通りのモック、全 OS 指定、英語環境、オプションを指定した復元準備、v1.04 との比較)。
+internal/ai_docs/ai_logs/20261213_070621_1.05/tools/hvmock.ps1
+    v1.04 の Hyper-V モックに、一覧の乱れの規則 (-ListAnomaly / -ListReads / -ListAfterRestore) を加えたもの (PowerShell 7)。
+    本体のビルドには不要。
+internal/ai_docs/ai_logs/20261213_070621_1.05/tools/check_mock.py
+    v1.04 の照合スクリプトに、一覧の乱れの規則の表示と判定 (規則が働かなかった場合の NG、親が値なしのままで WMI も使えない場合の
+    最後の確認の扱い) を加えたもの (Python 3)。本体のビルドには不要。
+internal/ai_docs/ai_logs/20261213_070621_1.05/tools/mock_variants105.sh
+    モックの実行の 38 通りの組み合わせ (v1.04 までの 20 通り + 一覧の乱れの規則の 18 通り) と、それを実行して照合する関数 (bash。
+    source して使う)。本体のビルドには不要。
+internal/ai_docs/ai_logs/20261213_070621_1.05/tools/cdlines_test/Program.cs
+    冒頭の手順 (3) の行の試験用プログラム (C# 7.3): ビルドした本体の DLL の ScriptBuilder.CdLines をリフレクションで呼び、
+    入力ファイルの各パスに対する (3) の行を表示する。本体のビルドには不要。
+internal/ai_docs/ai_logs/20261213_070621_1.05/tools/cdlines_test/CdLinesTest.csproj
+    上記のプロジェクトファイル (最新の .NET 用)。本体のビルドには不要。
+internal/ai_docs/ai_logs/20261213_070621_1.05/tools/cdlines_test/paths_win.txt
+    試験する Windows 形式のパスの一覧 (要望の例と同じ形、ドライブ文字が小文字、ドライブのルート、UNC パス、特別な文字を含む名前、
+    パスが分からない場合)。
+internal/ai_docs/ai_logs/20261213_070621_1.05/tools/cdlines_test/cd_exec_test.py
+    (3) の行を PowerShell のパーサーで構文検査し、同じ文字を含む実在のディレクトリへ PowerShell 7 で実際に cd できることを確認する
+    スクリプト (Python 3)。本体のビルドには不要。
+internal/ai_docs/ai_logs/20261213_070621_1.05/tools/cdlines_test/cdtest.sh
+    上記の試験をまとめて実行するスクリプト (bash。サンドボックス用)。本体のビルドには不要。
+internal/ai_docs/ai_logs/20261213_165410_1.06/01_worklog.md
+    v1.06 の作業履歴 (時刻つき)。報告のログの読み取り、実際のバックアップの確認と原因の究明・差異の分析、設計と実装 (改名の対応、
+    ログの保存先、同じ VM 名の選定、事前検査の問題の報告)、検証と、検証で見つけた改善、確定、確定後の全数検証。
+internal/ai_docs/ai_logs/20261213_165410_1.06/02_verification.md
+    v1.06 の検証方法と結果 (報告の VM の実際のバックアップのコピーからの復元準備と独立検証、同じ保存先の 22 VM の解析、自動回復の
+    改名の合成テスト、全 24 パターンのバックアップごとの回帰と v1.05 との比較、選定・ログの保存先・問題の報告の試験、既存の検証)。
+internal/ai_docs/ai_logs/20261213_165410_1.06/tools/wsb_components.py
+    wbadmin のバックアップの *_Components.xml から、Hyper-V の VSS ライターの各 VM の BACKUP_METADATA (hot_backup・
+    consistent_image_in_snapshot・renamed_files) を表示する、本体と独立の読み取りスクリプト (Python 3、読み取り専用)。本体のビルドには不要。
+internal/ai_docs/ai_logs/20261213_165410_1.06/tools/wsb_autorecovery_patch.py
+    合成テスト用: wbadmin のバックアップのコピーの *_Components.xml の BACKUP_METADATA を、自動回復で改名された形に書き換える
+    スクリプト (Python 3。合成の手順を冒頭に記載。--write を付けない場合は表示のみ)。本体のビルドには不要。
