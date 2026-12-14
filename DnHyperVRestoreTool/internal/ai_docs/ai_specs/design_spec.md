@@ -1,4 +1,4 @@
-# DnHyperVRestoreTool 設計仕様 (v1.00 時点で固めた事項。v1.01 で 3.4・5 章を更新、v1.02 で 3.6 章を追加し 2・5 章を更新、v1.03 で 3.2・3.4・3.4.1・3.7・7 章を更新、v1.04 で 3.4・3.4.1 章を更新し 3.4.3 章を追加、v1.05 で 3.4.1・3.4.3・3.5・7 章を更新し 3.4.4 章を追加、v1.06 で 2・3.1・5・7 章を更新し 3.8・3.9・3.10 章を追加)
+# DnHyperVRestoreTool 設計仕様 (v1.00 時点で固めた事項。v1.01 で 3.4・5 章を更新、v1.02 で 3.6 章を追加し 2・5 章を更新、v1.03 で 3.2・3.4・3.4.1・3.7・7 章を更新、v1.04 で 3.4・3.4.1 章を更新し 3.4.3 章を追加、v1.05 で 3.4.1・3.4.3・3.5・7 章を更新し 3.4.4 章を追加、v1.06 で 2・3.1・5・7 章を更新し 3.8・3.9・3.10 章を追加、v1.07 で 3.5・4・7 章を更新し 3.11 章を追加)
 
 本書は、今後の改良 (AI・人間) で前提として守るべき設計上の決定事項、ファイル形式、命名規則、互換性の方針をまとめたものです。
 形式の解析結果 (構成ファイル・VHDX・wbadmin の内部構造) は同じディレクトリの `format_analysis.md` を参照してください。
@@ -268,6 +268,8 @@ v1.01 からは、(14) の冒頭で補助関数を定義し、以降は 1 行 1 
 - 統合サービスは表示名でなく Id 末尾の GUID で特定する (表示名は OS の言語で変わる)。
 - BIOS の UUID・シリアル番号・資産タグは WMI (`root\virtualization\v2` の `Msvm_VirtualSystemSettingData` → `ModifySystemSettings`) で設定する。
 - New-VM は常に `-NoVHD`。`-Generation` は 2012 R2 以降、`-Version` は 2016 以降でのみ出力 (2016 以降では常に明示)。
+- (v1.07) (5) の合成ネットワークアダプターは、元の識別子 (`ChannelInstanceGuid`) を指定して WMI で作成する (3.11 章)。(5) の最後と、
+  テキストの最後 (`Get-VMNetworkAdapter` の表の次) に、同じ `Test-RestoreNetworkAdapterId` の行を出力する。
 - (v1.05) 3. の冒頭の手順は (1) `cmd` → (2) `powershell` → (3) ディレクトリに移動、の順 (利用者の要望。v1.04 までは (2) `cd /d`、
   (3) `powershell`)。(3) は PowerShell の中で実行するため `cd /d` は使わず、`ScriptBuilder.CdLines` が次の行を作る:
   ドライブ文字のあるパスはドライブの切り替えの行 (大文字。例: `E:`) と `cd "<パス>"`、UNC パスは `cd "<パス>"` だけ。
@@ -389,6 +391,42 @@ v1.01 からは、(14) の冒頭で補助関数を定義し、以降は 1 行 1 
   `EnterRestorePhase` 以降 (復元準備の途中) に記録されたものは、全体の終了時に別の見出しで表示する。
 - 終了コードは変えない。
 
+### 3.11 合成ネットワークアダプターの識別子 (v1.07 で決定。変更しないこと)
+
+- 背景 (v1.07 で修正した不具合): Windows のゲストは、合成ネットワークアダプターを VMBus のデバイスのインスタンス ID
+  (`VMBUS\{F8615163-DF3E-46C5-913F-F2D2F965ED0E}\{識別子}`) で区別し、TCP/IP の設定・接続名などをそのデバイス (のドライバーのキーの
+  NetCfgInstanceId) に結び付けて保存する。識別子は、構成の `ChannelInstanceGuid` = WMI の `Msvm_SyntheticEthernetPortSettingData.VirtualSystemIdentifiers[0]`。
+  v1.06 までは `Add-VMNetworkAdapter` で作成していたため識別子が新しくなり、Windows のゲストが新しいアダプターとして登録し、設定が引き継がれなかった
+  (MAC アドレスは元のまま。Windows は MAC アドレスでは区別しない)。
+- 方式: `Add-VMNetworkAdapter` には識別子のパラメーターが無いため、WMI v2 の `Msvm_VirtualSystemManagementService.AddResourceSettings` で、
+  既定の設定 (`Msvm_SyntheticEthernetPortSettingData` の `InstanceID LIKE '%Default'`) に ElementName・`VirtualSystemIdentifiers = @('{GUID}')`・
+  StaticMacAddress/Address を設定した埋め込みインスタンス (`GetText(1)` = CIM DTD 2.0) を追加する。v2 の VSI は作成後に変更できない
+  (ドキュメント上は読み取り専用) ため、作成時に指定する。WMI v2 は 2012〜2025 のすべてにあり、識別子とゲストのデバイスの対応は
+  構成バージョンによらないため、復元先 OS・構成バージョンで分岐しない (デバイスの名前付けの行だけが従来どおり 2016 以降)。
+- (5) の冒頭で 4 個の 1 行の関数を定義する (`ScriptBuilder.NetworkFunctionLines`。メッセージは表示言語で埋め込む):
+  - `Get-RestoreVmWmi`: `$vm.Id` の Realized の `Msvm_VirtualSystemSettingData` (1 個でなければ例外)。
+  - `Get-RestoreNicWmi $vs $g`: `$vs.GetRelated('Msvm_SyntheticEthernetPortSettingData')` のうち、VSI に GUID を含むもの ($g が空なら全部)。
+  - `Add-RestoreNetworkAdapter -Name -Id -Mac`: (a) 同じ識別子のアダプターが WMI にあれば作成しない (再実行で重複しない)。
+    (b) 無ければ AddResourceSettings。4096 はジョブ (`[wmi]$r.Job`) を 200 ms 間隔で最大 600 回 (120 秒) 読み、7 (Completed) 以外は失敗、
+    2/3/4 のまま終わらなければ「完了しない」。0 以外・4096 以外は失敗。(c) 成功したら WMI で読み直し、識別子のアダプターが 1 個であることを確認。
+    (d) `Get-VMNetworkAdapter` のオブジェクトを、WMI の InstanceID と同じ Id → 作成前に無かった Id → MAC アドレスの順で 1 個に特定
+    (表示の遅れに備えて 1 秒間隔で最大 10 回)。(e) 特定でき、識別子も確認できれば、作成した / 作成済みを表示して返す。特定できたが識別子を
+    確認できなければ警告して返す。作成した (またはジョブが完了しない・WMI にはある) のに特定できなければ警告して何も返さない
+    (重複を避けるため代わりの作成をしない。続く行は値なしのエラー)。WMI を使用できない・作成に失敗した場合は、警告して
+    `Add-VMNetworkAdapter` で作成して返す (識別子は新しい値)。
+  - `Test-RestoreNetworkAdapterId -Expected @{ '{GUID}' = 'MAC'; ... } -Count N`: 各識別子のアダプターが WMI で 1 個、MAC が期待値で静的
+    (期待値が空なら問わない)、合成アダプターの総数が N。OK / NG (警告) を表示。WMI を使用できなければ警告だけ。
+- 対象: 合成アダプターのうち、`ChannelInstanceGuid` が空でなく、同じ VM の中で重複しないもの。それ以外の合成アダプター (通常は無い) は
+  従来どおり `Add-VMNetworkAdapter` で作成し、Limit (バージョン互換注意事項) に記載する。レガシーアダプター (識別子が無い。ゲストからは
+  PCI の位置で区別) は従来どおり `Add-VMNetworkAdapter -IsLegacy $true` で元の順 (ethernet_cardN) に作成する。
+- `$nicN` の変数と、続く `Connect-VMNetworkAdapter`・`Set-VMNetworkAdapter` (MAC スプーフィング・デバイスの名前付け)・`Set-VMNetworkAdapterVlan`
+  の行は v1.06 と同じ (関数が返すのは `Get-VMNetworkAdapter` のオブジェクト)。
+- Linux 等のゲストは主に MAC アドレスで区別する (v1.00 から元の MAC を静的に設定)。識別子と MAC の両方を元に戻すことで足りる。
+- 検証 (v1.07): Hyper-V モック (`hvmock.ps1`) に、WMI による作成 (`AddResourceSettings`・ジョブ・`GetRelated`・既定の設定) と、作成への注入
+  (`-NicWmi Ok|Job|JobFail|JobPending|Fail|Throw|IgnoreVsi`、`-NicListDelay`、`-NicIdMismatch`、`-NoWmi`、シナリオ `rerun5`) を追加し、
+  結果のアダプター (識別子・MAC・接続先・VLAN・スプーフィング・作成方法) を、サンプルの構成から本体とは別の実装で読んだ期待値
+  (`nic_expect.py`) と照合する (`nic_check.py`)。
+
 ## 4. 復元先 OS と構成バージョン (`Restore/HyperVVersions.cs`)
 
 | TARGET_OS | サポート構成バージョン |
@@ -405,6 +443,7 @@ v1.01 からは、(14) の冒頭で補助関数を定義し、以降は 1 行 1 
   選んだ理由を txt とログに書く。
 - 機能ごとの出力可否: CheckpointType = 2016+、AutomaticCheckpointsEnabled = 2019+、SecureBootTemplateId = 2016+、
   New-VM -Generation = 2012 R2+、-Version = 2016+、第 2 世代 VM = 2012 R2+ (2012 では第 1 世代として作成し注意事項に記載)。
+- (v1.07) 合成ネットワークアダプターの識別子の指定 (WMI v2 の AddResourceSettings) は全 OS 共通 (3.11 章)。
 - **新しい Windows Server が出たら**: `TargetOs` 列挙・引数の受け付け・上表・RtlGetVersion のビルド番号対応を追加する。
   既存の値の意味は変えないこと (引数 `--target_os` の互換性)。
 
@@ -463,5 +502,11 @@ v1.01 からは、(14) の冒頭で補助関数を定義し、以降は 1 行 1 
   ディスク) は、解析 (統合の計画) の確認のみ。renamed_files に仮想ディスク以外 (構成ファイル等) が現れる例は見ていない (現れた場合も、
   ディスクを探すときの対応表に入るだけで、害は無い)。
 - v1.06 の事前検査の問題の記録は、主要な箇所に入れたもので、すべての異常を網羅するものではない。
+- v1.07 の識別子の指定は、実機の Hyper-V で実行していない (開発環境に Hyper-V が無い)。WMI の呼び出しの形は Microsoft のサンプルと、
+  同じ方法を使う複数の実装 (Citrix の公式の手順、CloudStack、libvirt) に合わせ、結果を WMI で読み直して確認する形にした。実機で
+  「…を作成しましたが、元の識別子が設定されたことを確認できません」が表示された場合は、Hyper-V が識別子を受け付けなかったことを示すので、
+  そのときの `Get-WmiObject ... Msvm_SyntheticEthernetPortSettingData` の内容と Hyper-V-VMMS の Admin ログを確認すること。
+  サンプルのゲストは Linux のため、Windows のゲストで元の設定に戻ることも実機では確認していない (根拠は 3.11 章の調査)。
+- レガシーネットワークアダプターは元の順に作成するが、元の構成で ethernet_cardN に欠番がある場合は詰めて作成される (位置が変わる可能性)。
 - wbadmin 内の NTFS で、EFS 暗号化ファイルは読めない (エラーとして報告)。LZNT1 圧縮・スパースには対応。
   重複除去 (Data Deduplication) で最適化されたファイル (リパースポイント) は未対応・未検証。

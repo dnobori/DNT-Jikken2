@@ -1,5 +1,5 @@
 DnHyperVRestoreTool 配布物内ファイル一覧 (files.txt)
-DNNT 261212_ANJ2V2 / v1.06 (2026/12/13 17:59 JST)
+DNNT 261212_ANJ2V2 / v1.07 (2026/12/14 08:51 JST)
 
 配布物内ルート (この files.txt があるディレクトリ) からの相対パスで、すべてのファイルの場所と内容を記載します。
 ファイルを追加・削除・改名したときは、ここも更新してください。
@@ -46,7 +46,7 @@ Program.cs
     事前検査で検出した問題の報告と全体の終了時の再掲 (dst_dir を作成できない場合・予期しない例外の場合を含む)、【重要】の警告の再掲。
 
 Common/AppInfo.cs
-    ソフトウェア名・バージョン (1.06)・リリース日時の定数 (AppInfo) と、日本語 / 英語の切替 (Lang.T)。
+    ソフトウェア名・バージョン (1.07)・リリース日時の定数 (AppInfo) と、日本語 / 英語の切替 (Lang.T)。
 Common/BinaryUtil.cs
     リトルエンディアン整数・GUID の読み書き、CRC32C (Castagnoli) 計算。
 Common/Log.cs
@@ -118,7 +118,8 @@ Backup/VmBackup.cs
     検出した VM バックアップ 1 個の解析: 構成とチェックポイントの木 (バックアップ時の一時チェックポイントの除外、
     作成日時の補完)、ディスクの差分チェーンの解決と識別子の検証、復元可否と必要容量の判定、解析結果の表示
     (--nwreplace 指定時は置き換え後のスイッチ名も表示)。(v1.06) 自動回復で改名されたファイルの対応表と、ディスクを探すときの候補、
-    元の名前の表示と注記、バックアップ日時と日時の注意の表示、解析中の問題の記録。
+    元の名前の表示と注記、バックアップ日時と日時の注意の表示、解析中の問題の記録。(v1.07) 合成ネットワークアダプターの識別子
+    (VirtualSystemIdentifiers) の表示。
 Backup/DiskImageInfo.cs
     仮想ディスクファイル 1 個のメタデータ (形式・サイズ・識別子・親の候補・割当量や統合後容量の見積り)。(v1.06) 改名前の名前
     (RenamedFrom) と復元先のファイル名 (OutputName)。
@@ -138,7 +139,10 @@ Restore/ScriptBuilder.cs
     位置で判断し、作成したチェックポイントの親を確認し、戻った後は Get-VM の表示の更新を最大 30 秒待つ。既にいる位置へ戻る場合は
     ディスクの表示の更新を最大 30 秒待つ。v1.05 から、チェックポイントの一覧 (Get-VMSnapshot) は揃うまで最大 30 秒待って読み、
     作成したチェックポイントは作成前の一覧に無かった同じ名前のものとして一覧から特定する)。(v1.06) コメントの中のディスクの名前に
-    復元先のファイル名 (自動回復で改名されたものは元の名前) を使う。
+    復元先のファイル名 (自動回復で改名されたものは元の名前) を使う。(v1.07) (5) の合成ネットワークアダプターを、WMI v2 の
+    AddResourceSettings で元の識別子 (VirtualSystemIdentifiers) と MAC アドレスを指定して作成する補助関数 (Get-RestoreVmWmi /
+    Get-RestoreNicWmi / Add-RestoreNetworkAdapter / Test-RestoreNetworkAdapterId。作成後の読み直しによる確認、再実行で重複しない、
+    WMI が使えない場合は警告して Add-VMNetworkAdapter で作成) と、(5) の最後と VM を起動する前の確認の行。
 Restore/RestoreReport.cs
     RestoreCommand_(VM名).txt / _ERROR.txt の書き出し (UTF-8 BOM、CRLF): 概要 (--nwreplace 指定時は置換の内容を含む)・経過ログ・コマンド列。
 Restore/HyperVVersions.cs
@@ -157,11 +161,13 @@ internal/ai_docs/ai_specs/design_spec.md
     チェックポイント再現手順 (v1.03: ディスク結合の保留への対策、v1.04: VM の位置の判断、v1.05: チェックポイントの一覧の扱い)、
     RestoreCommand の形式 (v1.05: 冒頭の手順の順序と (3) の行の形)、コマンドラインのオプションの規則、
     現在の状態のディスクの統合 (v1.03)、wbadmin の自動回復で改名されたファイル・同じ VM 名のバックアップの選定・事前検査の問題の報告 (v1.06)、
+    合成ネットワークアダプターの識別子を元の値で作成する方式と確認 (v1.07)、
     OS と構成バージョン、ログ (v1.06: 保存先)・終了コード、コーディング規約、既知の制限)。
 internal/ai_docs/ai_specs/format_analysis.md
     実データの形式解析結果 (XML / VMCX 構成、デバイス GUID、NIC の VLAN 等の構造、UEFI 起動順序と VMGS、VHDX、
     wbadmin バックアップの構造 (v1.06: Components.xml の Hyper-V の VSS ライターの BACKUP_METADATA と、稼働中のバックアップの自動回復による
-    改名)、公開資料の調査結果)。
+    改名)、公開資料の調査結果 (v1.07: 合成ネットワークアダプターの識別子 ChannelInstanceGuid と WMI の VirtualSystemIdentifiers・
+    ゲストのデバイスの対応、WMI v2 での指定の方法と制約))。
 internal/ai_docs/ai_memo/20261212_142140_261212-142140_v1.00_handover.md
     v1.00 の引き継ぎメモ (読む順番、コードの入口、落とし穴、再検証のやり方、未完了・改良候補、約束事)。
 internal/ai_docs/ai_memo/20261212_204303_261212-204303_v1.01_handover.md
@@ -182,6 +188,10 @@ internal/ai_docs/ai_memo/20261213_180806_261213-180806_v1.06_handover.md
     v1.06 の引き継ぎメモ (稼働中の VM の wbadmin のバックアップで自動回復により改名された仮想ディスクの不具合から分かった落とし穴、
     改名の対応・同じ VM 名の選定・事前検査の問題の報告・ログの保存先のコードの入口と決定事項、再検証のやり方 (バックアップごとの
     回帰、合成テスト)、改良候補)。
+internal/ai_docs/ai_memo/20261214_085918_261214-085918_v1.07_handover.md
+    v1.07 の引き継ぎメモ (Windows のゲストでネットワークアダプターが新しいアダプターとして認識される不具合から分かった落とし穴
+    (ゲストはアダプターを MAC アドレスではなく識別子で区別すること、識別子は作成後に変更できないこと等)、(5) のコードの入口と
+    決定事項、再検証のやり方 (モックの WMI による作成と注入、期待値との照合)、改良候補)。
 internal/ai_docs/ai_logs/20261212_121348_1.00/01_worklog.md
     v1.00 の作業履歴 (時刻つき)。
 internal/ai_docs/ai_logs/20261212_121348_1.00/02_verification.md
@@ -274,3 +284,25 @@ internal/ai_docs/ai_logs/20261213_165410_1.06/tools/wsb_components.py
 internal/ai_docs/ai_logs/20261213_165410_1.06/tools/wsb_autorecovery_patch.py
     合成テスト用: wbadmin のバックアップのコピーの *_Components.xml の BACKUP_METADATA を、自動回復で改名された形に書き換える
     スクリプト (Python 3。合成の手順を冒頭に記載。--write を付けない場合は表示のみ)。本体のビルドには不要。
+internal/ai_docs/ai_logs/20261214_080533_1.07/01_worklog.md
+    v1.07 の作業履歴 (時刻つき)。報告と添付の調査結果の確認、インターネットの調査と裏付け (出典の一覧)、サンプルの構成とゲストの
+    確認、設計と実装、モックの拡張と注入の試験、確定、確定後の全数検証。
+internal/ai_docs/ai_logs/20261214_080533_1.07/02_verification.md
+    v1.07 の検証方法と結果 (サンプルの構成の識別子の確認、モックによる (5) の作成の試験と注入の 14 通り、照合スクリプトの確認、
+    全 24 パターンのバックアップごとの回帰と v1.06 との比較、全 OS 指定・英語環境・オプションを指定した復元準備、既存の検証)。
+internal/ai_docs/ai_logs/20261214_080533_1.07/tools/hvmock.ps1
+    v1.05 の Hyper-V モック (PowerShell 7 用) に、WMI によるネットワークアダプターの作成 (AddResourceSettings・ジョブ・既定の設定・
+    GetRelated) と、作成の失敗等の注入 (-NicWmi / -NicListDelay / -NicIdMismatch、シナリオ rerun5)、各アダプターの状態の出力を加えた
+    もの。本体のビルドには不要。
+internal/ai_docs/ai_logs/20261214_080533_1.07/tools/mock_variants107.sh
+    モックの実行の組み合わせ (v1.05 の 38 通りと、(5) の作成への注入の 14 通り) と実行用の関数 (bash。source して使う)。
+    本体のビルドには不要。
+internal/ai_docs/ai_logs/20261214_080533_1.07/tools/nic_check.py
+    モックの結果のネットワークアダプター (識別子・MAC・接続先・VLAN 等、作成の方法、警告と確認の行の結果) を期待値と照合する
+    スクリプト (Python 3)。本体のビルドには不要。
+internal/ai_docs/ai_logs/20261214_080533_1.07/tools/nic_expect.py
+    サンプルの VM 構成 (Export の XML / VMCX と、wbadmin のイメージの中の構成) から、各 VM のネットワークアダプターの期待値を
+    JSON に出力する、本体と独立の読み取りスクリプト (Python 3、読み取り専用)。本体のビルドには不要。
+internal/ai_docs/ai_logs/20261214_080533_1.07/tools/vmcx_dump.py
+    v1.00 の形式解析で作成した、本体 (C#) とは別の実装の VMCX の表示ツール (Python 3、読み取り専用。nic_expect.py が使う)。
+    本体のビルドには不要。

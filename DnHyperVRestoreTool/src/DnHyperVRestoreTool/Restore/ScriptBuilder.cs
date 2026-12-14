@@ -67,9 +67,19 @@
 //   - v1.05: 冒頭の手順は (1) cmd を起動 → (2) PowerShell を起動 → (3) ディレクトリに移動 の順とし、(3) は PowerShell で実行する
 //       ドライブの切り替え (例: E:) と cd "パス" にする (cd /d は使わない。CdLines)。
 //   - v1.06: コメントに示すファイル名を DiskImageInfo.OutputName にする (改名されたファイル以外は従来と同じ)。
+//   - v1.07: (5) の合成ネットワークアダプターは、元の構成の ChannelInstanceGuid を識別子 (Msvm_SyntheticEthernetPortSettingData の
+//       VirtualSystemIdentifiers) に指定して、WMI v2 の AddResourceSettings で作成する (Add-RestoreNetworkAdapter)。
+//       Windows のゲストはネットワークアダプターを MAC アドレスではなく、この識別子 (VMBus のチャネルのインスタンス ID。ゲストの PnP の
+//       インスタンス ID VMBUS\{F8615163-DF3E-46C5-913F-F2D2F965ED0E}\{識別子}) で区別するため、v1.06 までの Add-VMNetworkAdapter
+//       (識別子は新しい値になる) では、Windows のゲストが別のアダプターと認識し、IP アドレス・接続名などの設定が引き継がれなかった
+//       (元の設定は非表示の元のアダプターに残る)。識別子は作成時にだけ指定でき (既存のアダプターの変更は文書化されていない)、
+//       構成バージョンに関係なく同じ (WMI v2 は復元先として扱う Windows Server 2012 以降のすべてにある)。作成後は WMI で読み直して確認し、
+//       (5) の最後と全体の最後に Test-RestoreNetworkAdapterId で、識別子・MAC アドレス・合成アダプターの数を確認する。
+//       WMI を使用できない場合は警告を表示して Add-VMNetworkAdapter で作成する。レガシーネットワークアダプターは VMBus を使用しない
+//       (ゲストからは PCI の位置で区別される) ため、従来どおり Add-VMNetworkAdapter -IsLegacy で元の順に作成する。
 // 本ファイルは AI により生成されました。AI: Claude Opus 5.5 (claude-opus-5-5, Anthropic) / 思考レベル: max
 // セッション開始日時: 2026-12-12 12:14 JST
-// 応答日時 (本ファイル生成): 2026-12-12 13:19 JST (初版) / 2026-12-13 17:59 JST (最終更新)
+// 応答日時 (本ファイル生成): 2026-12-12 13:19 JST (初版) / 2026-12-14 08:51 JST (最終更新)
 
 using System;
 using System.Collections.Generic;
@@ -119,6 +129,8 @@ namespace DnHyperVRestoreTool
         private readonly List<string> o = new List<string>();
         private readonly Dictionary<string, string> driveVars = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<VmNic, string> nicVars = new Dictionary<VmNic, string>();
+        /// <summary>v1.07: 合成ネットワークアダプターの識別子の確認の行 ((5) と最後に出力。元の識別子で作成するアダプターが無ければ null)。</summary>
+        private string nicTestLine;
         private int generation;
 
         /// <summary>生成器を作る。</summary>
@@ -389,6 +401,41 @@ namespace DnHyperVRestoreTool
                     Comment("※ 別の名前の仮想スイッチに接続する場合は、本ツールの --nwreplace オプションで名前を置き換えて復元準備をやり直せます。", "* To connect to a virtual switch with another name, redo the restore preparation with this tool's --nwreplace option.");
                 Blank();
             }
+            // v1.07: 合成ネットワークアダプターは、元の構成の ChannelInstanceGuid を識別子 (VirtualSystemIdentifiers) に指定して WMI で作成する
+            // (Add-VMNetworkAdapter では識別子を指定できず、新しい値になるため、Windows のゲストが別のアダプターと認識して設定が引き継がれない)
+            var withId = new List<VmNic>();
+            var seenIds = new List<Guid>();
+            int synthetic = 0;
+            bool anyLegacy = false;
+            foreach (VmNic n in c.Nics)
+            {
+                if (n.IsLegacy) { if (generation == 1) anyLegacy = true; continue; }
+                synthetic++;
+                if (n.ChannelInstanceGuid == Guid.Empty || seenIds.Contains(n.ChannelInstanceGuid)) continue;
+                seenIds.Add(n.ChannelInstanceGuid);
+                withId.Add(n);
+            }
+            if (withId.Count > 0)
+            {
+                Comment("合成ネットワークアダプターは、元の VM と同じ識別子 (VirtualSystemIdentifiers。ゲストに見える VMBus のデバイスのインスタンス ID) で作成します。",
+                        "Synthetic network adapters are created with the same identifier as in the original VM (VirtualSystemIdentifiers: the instance ID of the VMBus device seen by the guest).");
+                Comment("Windows のゲストは、ネットワークアダプターを MAC アドレスではなくこの識別子で区別します。識別子が変わると別のアダプター (「ローカル エリア接続 2」等) として認識され、",
+                        "Windows guests tell network adapters apart by this identifier, not by the MAC address. If it changes, the adapter is recognized as a different one (\"Local Area Connection 2\" etc.),");
+                Comment("IP アドレス・接続名などの設定が引き継がれません (元の設定は、非表示になった元のアダプターに残ります)。",
+                        "and settings such as the IP addresses and the connection name are not carried over (the original settings stay with the original adapter, which becomes hidden).");
+                Comment("Add-VMNetworkAdapter では識別子を指定できないため、次の 4 行の関数で、WMI (root\\virtualization\\v2 の Msvm_VirtualSystemManagementService の AddResourceSettings) を使って",
+                        "Add-VMNetworkAdapter cannot specify the identifier, so the functions in the next 4 lines create the adapters with WMI (AddResourceSettings of Msvm_VirtualSystemManagementService in root\\virtualization\\v2)");
+                Comment("識別子を指定して作成し、設定されたことを確認します。WMI を使用できない場合は、警告を表示してから Add-VMNetworkAdapter で作成します (識別子は新しい値になります)。",
+                        "with the identifier and check that it was set. If WMI cannot be used, a warning is shown and Add-VMNetworkAdapter is used instead (the identifier becomes a new value).");
+                foreach (string fn in NetworkFunctionLines()) Line(fn);
+                Blank();
+            }
+            if (anyLegacy)
+            {
+                Comment("※ レガシーネットワークアダプターは VMBus を使用しないため、この識別子はありません (ゲストからは PCI の位置で区別されます)。元の構成の順に作成します。",
+                        "* Legacy network adapters do not use VMBus and have no such identifier (the guest tells them apart by their PCI location). They are created in the order of the original configuration.");
+                Blank();
+            }
             int idx = 0;
             foreach (VmNic n in c.Nics)
             {
@@ -400,19 +447,46 @@ namespace DnHyperVRestoreTool
                     Limit("レガシーネットワークアダプター '" + n.Name + "' は第 2 世代 VM では作成できません。", "Legacy network adapter '" + n.Name + "' cannot be created in a Generation 2 VM.");
                     continue;
                 }
-                var sb = new StringBuilder(v + " = Add-VMNetworkAdapter -VM $vm -Name " + Q(n.Name.Length > 0 ? n.Name : "Network Adapter"));
-                if (n.IsLegacy) sb.Append(" -IsLegacy $true");
+                string nicName = n.Name.Length > 0 ? n.Name : "Network Adapter";
+                bool useId = withId.Contains(n);
                 bool macKnown = n.MacAddress.Length == 12 && n.MacAddress != "000000000000";
-                if (macKnown) sb.Append(" -StaticMacAddress ").Append(Q(n.MacAddress));
-                if (n.DeviceNaming && Os(TargetOs.Win2016)) sb.Append(" -DeviceNaming On");
-                sb.Append(" -Passthru");
-                Comment("ネットワークアダプター " + idx + ": " + (n.IsLegacy ? "[レガシー] " : "") + n.Name + "  MAC " + n.MacDisplay + (n.StaticMac ? " (静的)" : " (動的)"),
-                        "Network adapter " + idx + ": " + (n.IsLegacy ? "[legacy] " : "") + n.Name + "  MAC " + n.MacDisplay + (n.StaticMac ? " (static)" : " (dynamic)"));
+                Comment("ネットワークアダプター " + idx + ": " + (n.IsLegacy ? "[レガシー] " : "") + n.Name + "  MAC " + n.MacDisplay + (n.StaticMac ? " (静的)" : " (動的)") + (useId ? "  識別子 " + NicIdText(n) : ""),
+                        "Network adapter " + idx + ": " + (n.IsLegacy ? "[legacy] " : "") + n.Name + "  MAC " + n.MacDisplay + (n.StaticMac ? " (static)" : " (dynamic)") + (useId ? "  identifier " + NicIdText(n) : ""));
                 if (macKnown && !n.StaticMac)
                     Comment("※ 元は動的 MAC ですが、バックアップ時点の MAC アドレスに戻すため静的 MAC として設定します。", "* The MAC was dynamic originally; it is set as a static MAC to return to the MAC address at backup time.");
                 if (!macKnown)
                     Comment("※ 元の MAC アドレスが記録されていない (一度も起動していない等) ため、動的 MAC のままとします。", "* The original MAC address is not recorded (e.g. never started), so the MAC stays dynamic.");
-                Line(sb.ToString());
+                if (useId)
+                {
+                    Line(v + " = Add-RestoreNetworkAdapter -Name " + Q(nicName) + " -Id " + Q(NicIdText(n)) + " -Mac " + Q(macKnown ? n.MacAddress : ""));
+                    if (n.DeviceNaming && Os(TargetOs.Win2016)) Line("Set-VMNetworkAdapter -VMNetworkAdapter " + v + " -DeviceNaming On");
+                }
+                else
+                {
+                    if (!n.IsLegacy)
+                    {
+                        if (n.ChannelInstanceGuid == Guid.Empty)
+                        {
+                            Comment("※ 元の構成に識別子 (ChannelInstanceGuid) が記録されていないため、Add-VMNetworkAdapter で作成します (識別子は新しい値になり、Windows のゲストからは新しいアダプターに見えます)。",
+                                    "* The identifier (ChannelInstanceGuid) is not recorded in the original configuration, so Add-VMNetworkAdapter is used (the identifier becomes a new value, and Windows guests see a new adapter).");
+                            Limit("ネットワークアダプター '" + n.Name + "' は、元の構成に識別子 (ChannelInstanceGuid) が無いため、新しい識別子で作成されます (Windows のゲストからは新しいアダプターに見えます)。",
+                                  "Network adapter '" + n.Name + "' has no identifier (ChannelInstanceGuid) in the original configuration, so it is created with a new identifier (Windows guests see a new adapter).");
+                        }
+                        else
+                        {
+                            Comment("※ 元の構成で、この識別子 " + NicIdText(n) + " が他のネットワークアダプターと重複しているため、Add-VMNetworkAdapter で作成します (識別子は新しい値になります)。",
+                                    "* In the original configuration, this identifier " + NicIdText(n) + " is the same as that of another network adapter, so Add-VMNetworkAdapter is used (the identifier becomes a new value).");
+                            Limit("ネットワークアダプター '" + n.Name + "' は、元の構成の識別子が他のアダプターと重複しているため、新しい識別子で作成されます。",
+                                  "Network adapter '" + n.Name + "' has the same identifier as another adapter in the original configuration, so it is created with a new identifier.");
+                        }
+                    }
+                    var sb = new StringBuilder(v + " = Add-VMNetworkAdapter -VM $vm -Name " + Q(nicName));
+                    if (n.IsLegacy) sb.Append(" -IsLegacy $true");
+                    if (macKnown) sb.Append(" -StaticMacAddress ").Append(Q(n.MacAddress));
+                    if (n.DeviceNaming && Os(TargetOs.Win2016)) sb.Append(" -DeviceNaming On");
+                    sb.Append(" -Passthru");
+                    Line(sb.ToString());
+                }
                 if (n.DeviceNaming && !Os(TargetOs.Win2016)) Limit("デバイスの名前付け (DeviceNaming) は復元先 OS では設定できません。", "Device naming (DeviceNaming) cannot be set on the target OS.");
                 if (n.SwitchName.Length > 0 && n.Connected)
                 {
@@ -428,6 +502,84 @@ namespace DnHyperVRestoreTool
                 EmitVlan(n, v);
                 Blank();
             }
+            if (withId.Count > 0)
+            {
+                Comment("合成ネットワークアダプターが元の識別子と MAC アドレスで作成されたことを確認します (想定どおりであれば OK と表示されます)。",
+                        "Check that the synthetic network adapters were created with the original identifiers and MAC addresses (OK is shown if everything is as expected).");
+                nicTestLine = NicTestLine(withId, synthetic);
+                Line(nicTestLine);
+            }
+        }
+
+        /// <summary>v1.07: ネットワークアダプターの識別子の表記 ({小文字の GUID}。元の構成と同じ表記)。</summary>
+        private static string NicIdText(VmNic n) { return n.ChannelInstanceGuid.ToString("B"); }
+
+        /// <summary>v1.07: 合成ネットワークアダプターの識別子と MAC アドレスの確認の行 (Test-RestoreNetworkAdapterId)。</summary>
+        private static string NicTestLine(List<VmNic> withId, int synthetic)
+        {
+            var parts = new List<string>();
+            foreach (VmNic n in withId)
+            {
+                bool macKnown = n.MacAddress.Length == 12 && n.MacAddress != "000000000000";
+                parts.Add(Q(NicIdText(n)) + " = " + Q(macKnown ? n.MacAddress : ""));
+            }
+            return "Test-RestoreNetworkAdapterId -Expected @{ " + string.Join("; ", parts.ToArray()) + " } -Count " + synthetic.ToString(CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>
+        /// v1.07: (5) で使う PowerShell の関数定義 (各 1 行)。メッセージは表示言語で埋め込む。
+        /// 合成ネットワークアダプターを、元の識別子 (VirtualSystemIdentifiers) を指定して WMI v2 の AddResourceSettings で作成する
+        /// (既定の設定 (InstanceID が Default で終わる Msvm_SyntheticEthernetPortSettingData) を複製して、名前・識別子・静的 MAC を設定)。
+        /// 戻り値 4096 (非同期) はジョブ (Msvm_ConcreteJob) の完了を最大 120 秒待つ。作成後は、VM の設定 (Realized) に関連付けられた
+        /// Msvm_SyntheticEthernetPortSettingData に識別子があることを WMI で読み直して確認し、続く行 (仮想スイッチへの接続・VLAN 等) で使う
+        /// Get-VMNetworkAdapter のオブジェクト (WMI の InstanceID と同じ Id → 作成前に無かったもの → MAC の順で特定) を返す。
+        /// 同じ識別子のアダプターが既にあれば作成しない (行の再実行で重複しない)。WMI を使用できない (Get-WmiObject が無い・権限が無い等)・
+        /// 作成が失敗した場合は、警告を表示して Add-VMNetworkAdapter で作成する (識別子は新しい値になる)。作成が完了しない場合 (ジョブが
+        /// 120 秒以内に終わらない) は、重複を避けるため代わりの作成をせず、警告だけを表示する。
+        /// </summary>
+        private IEnumerable<string> NetworkFunctionLines()
+        {
+            yield return "function Get-RestoreVmWmi { $s = @(Get-WmiObject -Namespace root\\virtualization\\v2 -Class Msvm_VirtualSystemSettingData -ErrorAction Stop | Where-Object { $_.VirtualSystemIdentifier -eq $vm.Id.ToString() -and $_.VirtualSystemType -eq 'Microsoft:Hyper-V:System:Realized' }); if ($s.Count -ne 1) { throw ('Msvm_VirtualSystemSettingData (Realized): ' + $s.Count) }; $s[0] }";
+            yield return "function Get-RestoreNicWmi { param($Vs, [string]$G) @($Vs.GetRelated('Msvm_SyntheticEthernetPortSettingData') | Where-Object { -not $G -or ((@($_.VirtualSystemIdentifiers) -join ',') -match [regex]::Escape($G)) }) }";
+            yield return "function Add-RestoreNetworkAdapter { param([string]$Name, [string]$Id, [string]$Mac) $g = $Id.Trim('{', '}'); $label = " +
+                M("ネットワークアダプター '", "Network adapter '") + " + $Name + " + M("' (識別子 ", "' (identifier ") + " + $Id + ')'; " +
+                "$before = @(Get-VMNetworkAdapter -VM $vm | ForEach-Object { [string]$_.Id }); $w = @(); $made = $false; $pending = $false; $why = ''; " +
+                "try { $vs = Get-RestoreVmWmi; $w = @(Get-RestoreNicWmi $vs $g); if ($w.Count -eq 0) { " +
+                "$t = @(Get-WmiObject -Namespace root\\virtualization\\v2 -Class Msvm_SyntheticEthernetPortSettingData -Filter \"InstanceID LIKE '%Default'\" -ErrorAction Stop); " +
+                "$svc = @(Get-WmiObject -Namespace root\\virtualization\\v2 -Class Msvm_VirtualSystemManagementService -ErrorAction Stop); " +
+                "if ($t.Count -lt 1 -or $svc.Count -lt 1) { throw 'Msvm_SyntheticEthernetPortSettingData (Default) / Msvm_VirtualSystemManagementService' }; " +
+                "$t = $t[0]; $t.ElementName = $Name; $t.VirtualSystemIdentifiers = @('{' + $g + '}'); if ($Mac) { $t.StaticMacAddress = $true; $t.Address = $Mac } else { $t.StaticMacAddress = $false }; " +
+                "$r = $svc[0].AddResourceSettings($vs, $t.GetText(1)); if ($r.ReturnValue -eq 4096) { $j = [wmi]$r.Job; for ($k = 0; $k -lt 600 -and @(2, 3, 4) -contains [int]$j.JobState; $k++) { Start-Sleep -Milliseconds 200; $j = [wmi]$r.Job }; " +
+                "if (@(2, 3, 4) -contains [int]$j.JobState) { $pending = $true; throw ('AddResourceSettings: JobState ' + $j.JobState + ' (120 s)') }; if ([int]$j.JobState -ne 7) { throw ('AddResourceSettings: JobState ' + $j.JobState + ' ' + $j.ErrorDescription) } } " +
+                "elseif ($r.ReturnValue -ne 0) { throw ('AddResourceSettings: ReturnValue ' + $r.ReturnValue) }; $made = $true; $w = @(Get-RestoreNicWmi $vs $g); if ($w.Count -ne 1) { $why = " +
+                M("作成後に WMI で読み直した、元の識別子を持つアダプターの数: ", "number of adapters with the original identifier read back with WMI after creation: ") + " + $w.Count } } } catch { $why = [string]$_ }; " +
+                "$n = $null; for ($k = 0; $k -lt 10; $k++) { if ($k -gt 0) { Start-Sleep -Seconds 1 }; $all = @(Get-VMNetworkAdapter -VM $vm | Where-Object { -not $_.IsLegacy }); $c = @(); " +
+                "if ($w.Count -eq 1) { $c = @($all | Where-Object { [string]$_.Id -eq [string]$w[0].InstanceID }) }; if ($c.Count -ne 1) { $c = @($all | Where-Object { $before -notcontains [string]$_.Id }) }; " +
+                "if ($c.Count -ne 1 -and $Mac) { $c = @($all | Where-Object { $_.MacAddress -eq $Mac }) }; if ($c.Count -eq 1) { $n = $c[0]; break }; if (-not $made -and $w.Count -eq 0) { break } }; " +
+                "if ($n -and $w.Count -eq 1) { if ($made) { Write-Host ($label + " + M(" を、元の識別子で作成しました。", " was created with the original identifier.") + ") } else { Write-Host ($label + " +
+                M(" は作成済みです (重複して作成しません)。", " already exists (it is not created again).") + ") }; return $n }; " +
+                "if ($n) { Write-Warning ($label + " + M(" を作成しましたが、元の識別子が設定されたことを確認できません (", " was created, but it cannot be confirmed that the original identifier was set (") + " + $why + " +
+                M(")。Windows のゲストからは新しいアダプターに見え、IP アドレス等の設定が引き継がれない可能性があります。VM を起動する前に、この (5) の最後の確認の結果を確認してください。",
+                  "). Windows guests may see it as a new adapter, and settings such as the IP addresses may not be carried over. Check the result of the last check of this step (5) before starting the VM.") + "); return $n }; " +
+                "if ($pending -or $made -or $w.Count -gt 0) { Write-Warning ($label + " + M(" を Get-VMNetworkAdapter で特定できません (", " could not be identified with Get-VMNetworkAdapter (") + " + $why + " +
+                M(")。Hyper-V マネージャーでネットワークアダプターを確認してください。", "). Check the network adapters in Hyper-V Manager.") + "); return }; " +
+                "Write-Warning ($label + " + M(" を、元の識別子を指定して作成できませんでした (", " could not be created with the original identifier (") + " + $why + " +
+                M(")。代わりに Add-VMNetworkAdapter で作成します。この場合、識別子は新しい値になり、Windows のゲストからは新しいアダプターに見えます (IP アドレス等の設定は引き継がれません)。VM を起動する前に、原因を取り除いてから (WMI は、管理者として実行した Windows PowerShell (powershell.exe) で使用できます)、このアダプターを削除して (Remove-VMNetworkAdapter)、この行と、続く接続・VLAN 等の行を再実行してください。",
+                  "). It is created with Add-VMNetworkAdapter instead. In this case the identifier is a new value, and Windows guests see a new adapter (settings such as the IP addresses are not carried over). Before starting the VM, remove the cause (WMI can be used in Windows PowerShell (powershell.exe) run as administrator), remove this adapter (Remove-VMNetworkAdapter), and run this line and the following connect / VLAN lines again.") + "); " +
+                "if ($Mac) { Add-VMNetworkAdapter -VM $vm -Name $Name -StaticMacAddress $Mac -Passthru } else { Add-VMNetworkAdapter -VM $vm -Name $Name -Passthru } }";
+            yield return "function Test-RestoreNetworkAdapterId { param([hashtable]$Expected, [int]$Count) try { $all = @(Get-RestoreNicWmi (Get-RestoreVmWmi) '') } catch { Write-Warning (" +
+                M("ネットワークアダプターの識別子を WMI で確認できません: ", "The identifiers of the network adapters cannot be checked with WMI: ") + " + $_); return }; $ng = 0; " +
+                "foreach ($k in @($Expected.Keys | Sort-Object)) { $f = @($all | Where-Object { (@($_.VirtualSystemIdentifiers) -join ',') -match [regex]::Escape($k.Trim('{', '}')) }); if ($f.Count -ne 1) { Write-Warning (" +
+                M("識別子 ", "Network adapters with identifier ") + " + $k + " + M(" のネットワークアダプターが ", ": ") + " + $f.Count + " + M(" 個あります (想定: 1 個)。", " (expected: 1).") + "); $ng++; continue }; " +
+                "$m = [string]$Expected[$k]; if ($m -and (([string]$f[0].Address -ne $m) -or -not $f[0].StaticMacAddress)) { Write-Warning (" +
+                M("ネットワークアダプター '", "The MAC address of network adapter '") + " + $f[0].ElementName + " + M("' (識別子 ", "' (identifier ") + " + $k + " +
+                M(") の MAC アドレスが想定と異なります: ", ") is not the expected one: ") + " + $f[0].Address + " + M(" (想定: 静的 MAC ", " (expected: static MAC ") + " + $m + ')'); $ng++ } }; " +
+                "if ($all.Count -ne $Count) { Write-Warning (" + M("合成ネットワークアダプターの数が ", "The number of synthetic network adapters is ") + " + $all.Count + " +
+                M(" 個です (想定: ", " (expected: ") + " + $Count + ')'); $ng++ }; if ($ng -eq 0) { Write-Host (" +
+                M("OK: 元の識別子を指定した ", "OK: the ") + " + $Expected.Count + " + M(" 個のネットワークアダプターは、元の識別子と MAC アドレスで作成されています。", " network adapter(s) are created with the original identifiers and MAC addresses.") +
+                ") } else { Write-Warning (" + M("NG: 問題が ", "NG: ") + " + $ng + " +
+                M(" 件あります。上の警告を確認してください。識別子が元と異なるアダプターは、Windows のゲストからは新しいアダプターに見えます (IP アドレス等の設定が引き継がれません)。VM を起動する前に対処してください。",
+                  " problem(s) found. Check the warnings above. An adapter whose identifier differs from the original is seen by Windows guests as a new adapter (settings such as the IP addresses are not carried over). Fix this before starting the VM.") + ") } }";
         }
 
         private void EmitVlan(VmNic n, string v)
@@ -1268,6 +1420,12 @@ namespace DnHyperVRestoreTool
             Comment("以上で VM の再作成は完了です。設定を確認してから起動してください。", "The VM has been re-created. Check the settings before starting it.");
             Line("Get-VM -Id $vm.Id | Format-List Name, Generation, Version, State, ProcessorCount, MemoryStartup, DynamicMemoryEnabled, AutomaticStartAction, AutomaticStopAction");
             Line("Get-VMNetworkAdapter -VM $vm | Format-Table Name, IsLegacy, MacAddress, DynamicMacAddressEnabled, SwitchName -AutoSize");
+            if (nicTestLine != null)
+            {
+                Comment("合成ネットワークアダプターの識別子と MAC アドレスを、起動する前にもう一度確認します (OK と表示されることを確認してください)。",
+                        "Check the identifiers and MAC addresses of the synthetic network adapters once more before starting the VM (make sure OK is shown).");
+                Line(nicTestLine);
+            }
             Comment("起動するには: Start-VM -VM $vm", "To start: Start-VM -VM $vm");
         }
     }

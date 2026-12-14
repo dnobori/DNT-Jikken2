@@ -7,7 +7,7 @@
 // 注意: リリース日時は JST のソース生成日時 (仕様)。
 // 本ファイルは AI により生成されました。AI: Claude Opus 5.5 (claude-opus-5-5, Anthropic) / 思考レベル: max
 // セッション開始日時: 2026-12-12 12:14 JST
-// 応答日時 (本ファイル生成): 2026-12-12 12:37 JST (初版) / 2026-12-13 17:59 JST (最終更新)
+// 応答日時 (本ファイル生成): 2026-12-12 12:37 JST (初版) / 2026-12-14 08:51 JST (最終更新)
 
 using System;
 using System.Globalization;
@@ -23,10 +23,10 @@ namespace DnHyperVRestoreTool
         public const string Name = "DnHyperVRestoreTool";
 
         /// <summary>バージョン。</summary>
-        public const string Version = "1.06";
+        public const string Version = "1.07";
 
         /// <summary>リリース日時 (JST)。</summary>
-        public const string ReleaseDateTime = "2026/12/13 17:59 JST";
+        public const string ReleaseDateTime = "2026/12/14 08:51 JST";
 
         /// <summary>開発識別番号 (DNNT)。</summary>
         public const string DnntId = "DNNT 261212_ANJ2V2";

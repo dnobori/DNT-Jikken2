@@ -1,4 +1,4 @@
-# 形式解析メモ (DnHyperVRestoreTool v1.00 開発時の調査結果。v1.06 で 4 章に wbadmin の Components.xml と自動回復の改名を追記)
+# 形式解析メモ (DnHyperVRestoreTool v1.00 開発時の調査結果。v1.06 で 4 章に wbadmin の Components.xml と自動回復の改名を追記、v1.07 で 1.3・5 章に合成 NIC の識別子を追記)
 
 本ファイルは、サンプルデータ (Windows Server 2012 R2 世代のホストと Windows Server 2022 のホストで作成した Export-VM 出力と wbadmin 出力) を
 検証用の Linux 環境上で解析して判明した事項をまとめたものです。実装 (src/) はこの内容に基づきます。
@@ -52,6 +52,10 @@
     **コントローラ番号 = manifest 上の出現順**。ChannelInstanceGuid は UEFI 起動項目の照合に使う。
   - 2fc216b0-d2e2-4967-9b6d-b8a5c9ca2778 合成 NIC (FriendlyName, MacAddress "02-xx-xx-xx-xx-xx" (ハイフン区切り), MacAddressIsStatic,
     Connection/AltSwitchName=スイッチ名, Connection/Feature_<GUID>/Setting_<GUID>/Data, ChannelInstanceGuid)
+    (v1.07) ChannelInstanceGuid ("{小文字の GUID}") は、WMI の Msvm_SyntheticEthernetPortSettingData.VirtualSystemIdentifiers[0] と同じ値で、
+    ゲストから見た VMBus のデバイスのインスタンス ID (`VMBUS\{f8615163-df3e-46c5-913f-f2d2f965ed0e}\{識別子}`)。Windows のゲストは
+    これでアダプターを区別する。旧形式 XML (`<_<instance>_><ChannelInstanceGuid type="string">`) と VMCX の両方にあり、サンプルの
+    全 24 パターン (4 VM × Export 3 + wbadmin 3) で、同じ VM のアダプターの識別子は状態・バックアップの形式によらず同じだった。
   - 718032da-6efb-4ef4-8152-9a2fbda945bf レガシー NIC (ethernet_cardN: friendly_name, mac_address(6byte), mac_address_is_static,
     Connection/...)
   - 8e3a359f COM (port0/port1/connection), 8f0d2762 フロッピー (controller0/drive0 type VFD)
@@ -138,3 +142,16 @@
 - New-VM: 2012 は -Generation/-Version 無し、2012R2 は -Generation のみ、2016 以降は両方。
 - Set-VMNetworkAdapterVlan (-Access/-Trunk/-Promiscuous/-Isolated/-Community/-Untagged) と -MacAddressSpoofing は 2012 から存在。
 - 回復チェックポイント (バックアップ用) は VirtualSystemType "Microsoft:Hyper-V:Snapshot:Recovery"、作成時の種別値 32768。
+- (v1.07) 合成ネットワークアダプターの識別子 (調査の要点。出典の詳細は ai_logs/20261214_080533_1.07/01_worklog.md):
+  - Windows のゲストのデバイス インスタンス パスは `VMBUS\{F8615163-DF3E-46C5-913F-F2D2F965ED0E}\{VirtualSystemIdentifiers の GUID}`。
+    ドライバーのキー (Class\{4d36e972-…}\NNNN) の NetCfgInstanceId に TCP/IP の設定 (Tcpip\Parameters\Interfaces\{NetCfgInstanceId}) と
+    接続名が結び付く。識別子が変わると新しいデバイスとして登録され、元のデバイスは存在しないデバイス (phantom) として設定とともに残る。
+  - WMI v2: `Msvm_SyntheticEthernetPortSettingData.VirtualSystemIdentifiers` (string[]) はドキュメント上 読み取り専用 (作成後に変更できない)。
+    v1 (root\virtualization) では ModifyVirtualSystemResources で変更可能と書かれていたが、v1 は 2012 R2 で廃止。v2 で識別子を指定するには、
+    `AddResourceSettings(AffectedConfiguration = VM の Realized の VSSD, ResourceSettings = @(埋め込みインスタンス))` の埋め込みインスタンスに含める
+    (既定の設定は `InstanceID LIKE '%Default'`。CloudStack は 1 個であることを確認している)。戻り値 0 = 完了、4096 = ジョブ
+    (`Job` の参照。CIM_ConcreteJob の JobState: 2 New / 3 Starting / 4 Running / 7 Completed / 8〜10 異常終了)。
+  - Get-VMNetworkAdapter の Id は "Microsoft:<VM の ID>\<GUID>" で、WMI の InstanceID と同じ形 (末尾の GUID は構成のデバイスのインスタンスで、
+    識別子と同じとは限らない。本ツールは両者の関係を仮定せず、WMI の InstanceID → 作成前に無かった Id → MAC アドレスの順で対応付ける)。
+  - 識別子は VM の中で一意であればよく、VM 間で同じ値でもよい (Citrix Provisioning の手順は、全 VM のアダプターに同じ固定値を指定する)。
+  - レガシー NIC (ethernet_cardN) は VMBus を使わず、ゲストからは PCI デバイス (位置で区別)。識別子は無い。

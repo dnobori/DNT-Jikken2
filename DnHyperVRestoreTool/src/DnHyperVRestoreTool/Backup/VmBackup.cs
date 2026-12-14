@@ -21,9 +21,10 @@
 //     バックアップ内の名前を引いて読む (RenamedEntryFor)。復元先のファイル名は元の名前 (DiskImageInfo.OutputName)。
 //     renamed_files が空のバックアップ (v1.05 までに扱ったすべての例) では、ディスクの探し方と結果は v1.05 と同じ。
 //     解析中の問題 (必要な項目・ファイルの欠落、読み取りエラー) を ScanIssues に記録する。バックアップ実行日時 (Time) と、その注意を表示する。
+//   - v1.07: 解析結果の表示で、合成ネットワークアダプターの識別子 (VirtualSystemIdentifiers = 構成の ChannelInstanceGuid) も表示する。
 // 本ファイルは AI により生成されました。AI: Claude Opus 5.5 (claude-opus-5-5, Anthropic) / 思考レベル: max
 // セッション開始日時: 2026-12-12 12:14 JST
-// 応答日時 (本ファイル生成): 2026-12-12 13:06 JST (初版) / 2026-12-13 17:59 JST (最終更新)
+// 応答日時 (本ファイル生成): 2026-12-12 13:06 JST (初版) / 2026-12-14 08:51 JST (最終更新)
 
 using System;
 using System.Collections.Generic;
@@ -969,6 +970,10 @@ namespace DnHyperVRestoreTool
                 w("    - " + (n.IsLegacy ? Lang.T("[レガシー] ", "[legacy] ") : "") + n.Name + "  MAC " + n.MacDisplay + (n.StaticMac ? Lang.T(" (静的)", " (static)") : Lang.T(" (動的)", " (dynamic)")) +
                   Lang.T("  スイッチ: ", "  switch: ") + (n.SwitchName.Length > 0 ? n.SwitchName + MappedSwitchText(n.SwitchName, rules) : Lang.T("(未接続)", "(not connected)")) +
                   (n.Vlan != null && n.Vlan.Mode != 0 ? "  VLAN: " + n.Vlan : "") + (n.MacSpoofing ? Lang.T("  MAC スプーフィング許可", "  MAC spoofing on") : ""));
+                // v1.07: 合成ネットワークアダプターの識別子 (ゲストの OS がアダプターを区別する値。復元時はこの値で作成する)
+                if (!n.IsLegacy)
+                    w(Lang.T("      識別子 (VirtualSystemIdentifiers): ", "      Identifier (VirtualSystemIdentifiers): ") +
+                      (n.ChannelInstanceGuid != Guid.Empty ? n.ChannelInstanceGuid.ToString("B") : Lang.T("(構成に記録なし)", "(not recorded in the configuration)")));
             }
             w(Lang.T("  仮想ディスク (現在の状態):", "  Virtual disks (current state):"));
             if (CurrentDisks.Count == 0) w(Lang.T("    (なし)", "    (none)"));
