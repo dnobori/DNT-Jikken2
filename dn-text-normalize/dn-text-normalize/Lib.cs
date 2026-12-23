@@ -105,6 +105,12 @@ public static class Lib
             isDir = IsDir(str);
             str = @"\\labfs.lab.coe.ad.jp\SHARE\" + str.Substring(3);
         }
+        else if (str.StartsWith(@"J:\", StringComparison.OrdinalIgnoreCase))
+        {
+            isDir = IsDir(str);
+            str = @"/dnsbfh1/" + str.Substring(3);
+            backSlashToSlash = true;
+        }
 
         if (isDir)
         {
